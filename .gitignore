@@ -4,6 +4,10 @@
 # Market data: licence forbids redistribution; only the manifest is committed
 data/raw/
 
+# Local agent configuration and private instructions
+CLAUDE.local.md
+.claude/
+
 # Secrets
 .env
 .env.local
