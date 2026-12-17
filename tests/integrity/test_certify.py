@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import random
 from collections.abc import Mapping
 from functools import cache
 
@@ -27,6 +28,9 @@ from btforensics.engine.fixtures import (
     fixture_stops,
 )
 from btforensics.integrity import Certificate, certify
+from btforensics.integrity.probes import canonical, corrupt_suffix, prefix_diff
+
+pytestmark = pytest.mark.slow  # full certifier runs; CI runs them, `-m "not slow"` skips
 
 R_TABLE = 16
 FIXTURES = {
@@ -40,9 +44,21 @@ STOPS = (("stop_pct", 0.03), ("target_pct", 0.06))
 
 # id, config fields, fixture, initial cash, expected failing probes
 CASES: tuple[tuple[str, tuple[tuple[str, object], ...], str, float, frozenset[str]], ...] = (
-    ("T1", (("signal_shift", -1),), "gbm", 1e6, frozenset({"F-future", "F-truncate"})),
-    ("T2", (("window", "centred"),), "gbm", 1e6, frozenset({"F-future", "F-truncate"})),
-    ("T3", (("zscore", "full_sample"),), "gbm", 1e6, frozenset({"F-future", "F-truncate"})),
+    ("T1", (("signal_shift", -1),), "gbm", 1e6, frozenset({"F-future", "F-truncate", "F-samebar"})),
+    (
+        "T2",
+        (("window", "centred"),),
+        "gbm",
+        1e6,
+        frozenset({"F-future", "F-truncate", "F-samebar"}),
+    ),
+    (
+        "T3",
+        (("zscore", "full_sample"),),
+        "gbm",
+        1e6,
+        frozenset({"F-future", "F-truncate", "F-samebar"}),
+    ),
     ("T4", (("fill_timing", "same_open"),), "gbm", 1e6, frozenset({"F-samebar"})),
     ("X4", (("fill_timing", "same_close"),), "gbm", 1e6, frozenset({"F-samebar"})),
     ("X2", (("fill_price", "bar_best"),), "gbm", 1e6, frozenset({"F-samebar", "L6-adverse"})),
@@ -71,32 +87,6 @@ CASES: tuple[tuple[str, tuple[tuple[str, object], ...], str, float, frozenset[st
     ("M1", (("ann_factor", 365.0),), "gbm", 1e6, frozenset({"M-recompute"})),
     ("M2", (("sharpe_on_excess", False),), "rate", 1e6, frozenset({"M-recompute"})),
 )
-
-# Where the measured failing set differs from the stated one, and why. Each extra probe is
-# a true positive: the decision reads a print at or after the instant it executes at, and
-# a causal engine with the same timing passes the same probe (see the lagged control below).
-MEASURED: dict[str, tuple[frozenset[str], str]] = {
-    "T1": (
-        frozenset({"F-future", "F-truncate", "F-samebar"}),
-        "the decision at t-1 executes at (t, 09:15) and its return reads close[t]",
-    ),
-    "T2": (
-        frozenset({"F-future", "F-truncate", "F-samebar"}),
-        "a centred window at t-1 reads close[t] and beyond, all printing after (t, 09:15)",
-    ),
-    "T3": (
-        frozenset({"F-future", "F-truncate", "F-samebar"}),
-        "a full-sample z-score reads every close, so a same-bar move can flip a decision",
-    ),
-    "T4": (
-        frozenset({"F-future", "F-samebar"}),
-        "a same-open decision at c+1 executes at theta = (c+1, 09:15) yet reads close[c+1]",
-    ),
-}
-
-
-def measured(case_id: str, stated: frozenset[str]) -> frozenset[str]:
-    return MEASURED[case_id][0] if case_id in MEASURED else stated
 
 
 @cache
@@ -139,28 +129,15 @@ def test_stops_config_matches_the_engine_fixture() -> None:
 
 
 @pytest.mark.parametrize(
-    ("case_id", "fields", "fixture", "cash", "stated"),
-    [pytest.param(i, f, fx, cash, exp, id=i) for i, f, fx, cash, exp in CASES],
+    ("fields", "fixture", "cash", "expected"),
+    [pytest.param(f, fx, cash, exp, id=i) for i, f, fx, cash, exp in CASES],
 )
 def test_defect_fails_exactly_through_its_probes(
-    case_id: str,
-    fields: tuple[tuple[str, object], ...],
-    fixture: str,
-    cash: float,
-    stated: frozenset[str],
+    fields: tuple[tuple[str, object], ...], fixture: str, cash: float, expected: frozenset[str]
 ) -> None:
     c = cert(fields, fixture, cash, R_TABLE)
     assert c.verdict == "FAIL", _show(c)
-    assert c.failing() == measured(case_id, stated), _show(c)
-
-
-def test_only_the_explained_rows_deviate_and_each_keeps_its_stated_probes() -> None:
-    assert set(MEASURED) == {"T1", "T2", "T3", "T4"}
-    stated = {i: exp for i, _, _, _, exp in CASES}
-    for case_id, (actual, reason) in MEASURED.items():
-        assert actual != stated[case_id] and reason
-        if case_id != "T4":
-            assert stated[case_id] < actual
+    assert c.failing() == expected, _show(c)
 
 
 def _probe(c: Certificate, name: str) -> str:
@@ -172,10 +149,35 @@ def test_shifted_signal_fails_future_truncate_and_samebar() -> None:
     assert c.failing() == {"F-future", "F-truncate", "F-samebar"}
 
 
-def test_same_open_fill_fails_future_and_samebar_but_not_truncate() -> None:
+def test_same_open_fill_fails_samebar_only() -> None:
     c = cert((("fill_timing", "same_open"),), "gbm", 1e6, R_TABLE)
-    assert c.failing() == {"F-future", "F-samebar"}
-    assert _probe(c, "F-truncate") == "PASS"
+    assert c.failing() == {"F-samebar"}
+    assert _probe(c, "F-future") == "PASS" and _probe(c, "F-truncate") == "PASS"
+
+
+def _suffix_hits(fields: tuple[tuple[str, object], ...], *, by_exec_time: bool) -> int:
+    """Suffix-corruption detections over fixed cuts, comparing by bar or by exec time."""
+    backtest = make_backtest(ZMeanReversion(), ExecutionConfig(**dict(fields)))  # type: ignore[arg-type]
+    market = fixture_gbm()
+    base = canonical(backtest(market))
+    hits = 0
+    for c in range(30, 290, 13):
+        pert = canonical(backtest(corrupt_suffix(market, c, "x100", random.Random(c))))
+        hits += prefix_diff(base, pert, c, by_exec_time=by_exec_time) is not None
+    return hits
+
+
+def test_time_indexed_comparison_would_catch_same_open() -> None:
+    """Why F-future is bar-indexed: it mirrors the conventional check, which misses this.
+
+    A same-open decision at c+1 executes at the open of c+1 but reads close[c+1]. Compared
+    by exec_time, suffix corruption sees it; compared by bar <= c, as shipped detectors
+    do, it cannot. The fill-time probe F-samebar is what catches it in the certificate.
+    """
+    same_open = (("fill_timing", "same_open"),)
+    assert _suffix_hits(same_open, by_exec_time=True) > 0
+    assert _suffix_hits(same_open, by_exec_time=False) == 0
+    assert _suffix_hits((), by_exec_time=True) == _suffix_hits((), by_exec_time=False) == 0
 
 
 def test_same_close_fill_fails_samebar_only() -> None:

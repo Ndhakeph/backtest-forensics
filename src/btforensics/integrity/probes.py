@@ -1,16 +1,19 @@
-"""Causal probes: perturb what prints at or after an instant, then compare what came before.
+"""Causal probes: perturb data, then compare what came before the perturbation.
 
-One rule, time-stamped end to end (R1). A suffix perturbation at instant theta changes
-data printing at or after theta. Afterwards these must be bit-identical:
+Two comparison rules, on purpose:
 
-- decisions with exec_time <= theta (no decision may read the print it executes at);
-- fills with exec_time < theta;
-- ledger rows, each stamped at the close of its bar, with (bar, 15:30) < theta.
+- **Bar-indexed** (F-future, F-truncate): after corrupting or cutting bars c+1 .. n-1,
+  decisions, fills and ledger rows with bar <= c must be bit-identical. This is the
+  conventional suffix check that existing leak detectors ship, so the catalogue can
+  measure what that check misses.
+- **Time-stamped** (F-samebar, F-aux, F-actions; R1): a perturbation at instant theta
+  changes data printing at or after theta. Then decisions with exec_time <= theta (no
+  decision may read the print it executes at), fills with exec_time < theta, and ledger
+  rows stamped (bar, 15:30) < theta must be bit-identical.
 
-The five probes draw theta differently: future corruption, truncation, the same bar,
-auxiliary series and corporate actions. Comparison is on canonical records in which every
-float is ``float.hex``, so NaN compares equal to NaN and nothing passes by rounding.
-A perturbed run that raises is counted under ``errors`` and is never evidence of a leak.
+Comparison is on canonical records in which every float is ``float.hex``, so NaN compares
+equal to NaN and nothing passes by rounding. A perturbed run that raises is counted under
+``errors`` and is never evidence of a leak.
 """
 
 from __future__ import annotations
@@ -182,6 +185,26 @@ def _earliest(*bars: int | None) -> int | None:
     return min(found) if found else None
 
 
+def prefix_diff(base: Canon, pert: Canon, c: int, *, by_exec_time: bool = False) -> int | None:
+    """First differing bar after a cut at c, or None.
+
+    By default, bar-indexed: decisions, fills and ledger rows with bar <= c. With
+    ``by_exec_time``, R1 at theta = (c+1, 09:15) instead, which also covers a decision at
+    bar c+1 executing at that open.
+    """
+    if by_exec_time:
+        return _suffix_check(base, pert, (c + 1, OPEN_MIN))
+
+    def head(items: tuple[Item, ...]) -> list[Item]:
+        return [i for i in items if i.bar <= c]
+
+    return _earliest(
+        first_diff(head(base.decisions), head(pert.decisions)),
+        first_diff(head(base.fills), head(pert.fills)),
+        first_diff(head(base.ledger), head(pert.ledger)),
+    )
+
+
 def _suffix_check(base: Canon, pert: Canon, theta: Instant) -> int | None:
     """R1 at theta: decisions up to theta, fills and ledger rows strictly before it."""
     return _earliest(
@@ -310,6 +333,12 @@ def _attempt(backtest: Backtest, market: Market) -> Canon | str:
 
 
 def _future(backtest: Backtest, market: Market, base: Canon, ff: int, rng: random.Random) -> _Tally:
+    """The conventional suffix check: corrupt bars after c, compare bars <= c.
+
+    Blind by construction to a decision at bar c+1 that executes at the open of c+1 yet
+    reads close[c+1] (a same-open fill): that decision is not in the compared prefix.
+    F-samebar catches it.
+    """
     tally = _Tally()
     c = rng.randint(ff, len(market) - 2)
     mode = rng.choice(MODES)
@@ -317,18 +346,17 @@ def _future(backtest: Backtest, market: Market, base: Canon, ff: int, rng: rando
     if isinstance(pert, str):
         tally.error(pert)
     else:
-        tally.outcome(mode, pert.full != base.full, _suffix_check(base, pert, (c + 1, OPEN_MIN)))
+        tally.outcome(mode, pert.full != base.full, prefix_diff(base, pert, c))
     return tally
 
 
 def _truncate(
     backtest: Backtest, market: Market, base: Canon, ff: int, rng: random.Random
 ) -> _Tally:
-    """R1 at (c+1, 09:15) on ``market.truncate(c+1)``, over baseline items with bar <= c.
+    """Rerun on ``market.truncate(c+1)`` and compare bars <= c, bar-indexed like F-future.
 
-    A market cut at c+1 has no bar c+1, so a run on it cannot emit an item for that bar.
-    A same-open decision at bar c+1 executes at theta itself; without the bar filter its
-    mere absence would fail a causal engine. F-future checks that decision's content.
+    A market cut at c+1 has no bar c+1, so a run on it cannot emit an item for that bar;
+    comparing by execution time instead would fail a causal same-open engine on absence.
     """
     tally = _Tally()
     c = rng.randint(ff, len(market) - 2)
@@ -336,16 +364,8 @@ def _truncate(
     if isinstance(pert, str):
         tally.error(pert)
         return tally
-    first = _suffix_check(_bars_upto(base, c), pert, (c + 1, OPEN_MIN))
-    tally.outcome("cut", any(i.bar <= c for i in base.fills), first)
+    tally.outcome("cut", any(i.bar <= c for i in base.fills), prefix_diff(base, pert, c))
     return tally
-
-
-def _bars_upto(can: Canon, c: int) -> Canon:
-    def keep(items: tuple[Item, ...]) -> tuple[Item, ...]:
-        return tuple(i for i in items if i.bar <= c)
-
-    return Canon(keep(can.decisions), keep(can.fills), keep(can.ledger), can.full)
 
 
 def _fills_not_reading(

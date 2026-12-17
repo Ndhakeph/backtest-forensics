@@ -60,6 +60,7 @@ ignore_missing_imports = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = ["slow: full certifier runs over many configs (CI runs them)"]
 
 [tool.coverage.run]
 source = ["btforensics"]
