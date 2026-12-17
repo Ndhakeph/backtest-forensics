@@ -1,10 +1,11 @@
 """The mutant catalogue: planted defects, controls, and two survivors by design.
 
 Each row is a market and a backtest, both built on demand, plus the verdict and the exact
-set of failing probes the certifier should report. The 18 FAIL rows are planted defects;
-E1, B1 and C0a to C3 are controls that must pass (C2 and C3 put corporate actions and an
-auxiliary rate in front of the clean engine); T7 and K1 are real leaks that a black-box
-certifier cannot see, kept to state its limits honestly.
+set of failing probes the certifier should report. The 18 FAIL rows are planted defects.
+Seven rows must pass: B1 and C0a to C3 are controls (C2 and C3 put corporate actions and
+an auxiliary rate in front of the clean engine), and E1 is an equivalent mutant; a FAIL on
+any of the seven is a false alarm. T7 and K1 are real leaks that a black-box certifier
+cannot see, kept to state its limits honestly.
 """
 
 from __future__ import annotations
