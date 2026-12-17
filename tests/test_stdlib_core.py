@@ -29,10 +29,6 @@ importlib.import_module(sys.argv[1])
 @pytest.mark.parametrize("pkg", CORE)
 def test_core_package_is_stdlib_only(pkg: str) -> None:
     module = f"btforensics.{pkg}"
-    try:
-        __import__(module)
-    except ModuleNotFoundError:
-        pytest.skip(f"{module} not built yet")
     proc = subprocess.run(
         [sys.executable, "-c", BLOCKER, module], capture_output=True, text=True, check=False
     )

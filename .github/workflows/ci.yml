@@ -27,5 +27,7 @@ jobs:
         run: uv run mypy
       - name: Tests and coverage
         run: uv run pytest --cov=btforensics --cov-report=term-missing
+      - name: Mutant catalogue (exits 1 on any mismatch)
+        run: uv run btf mutants --r 32 --seed 0
       - name: Provenance and hygiene
         run: uv run python scripts/check_provenance.py --tracked && uv run python scripts/check_provenance.py --history
