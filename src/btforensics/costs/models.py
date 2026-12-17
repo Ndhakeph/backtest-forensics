@@ -1,0 +1,187 @@
+"""Transaction cost models for NSE cash-market equity delivery trades.
+
+Rounding follows the statutory and broker contract-note rules documented in the schedule:
+- STT: nearest rupee, half-up (STT Rules 2004 Rule 4; NSE/FATAX/20990, NSE/FATAX/73524).
+- Stamp duty: nearest rupee, half-up (NCL/CMPT/43115 Annexure 1 para 2; Maharashtra proxy
+  prior to 1 Jul 2020).
+- Brokerage, NSE transaction charge, IPFT, SEBI fee: half-up to the paisa (Rs 0.01),
+  each line separately (NSE/FA/46730, NSE/FA/56129, NSE/FA/61137, NSE/FA/64232,
+  NSE/FA/73061, SEBI/LAD-NRO/GN/2020/011).
+- Indirect tax (service tax / GST): half-up to the paisa on the sum of already-rounded
+  base lines (CGST/IGST 11/2017-CT(R); Notification 04/2022-Central Tax (Rate),
+  NSE/FATAX/52993).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Literal, Protocol, runtime_checkable
+
+from btforensics.costs.schedule import RateRow, rate_in_force
+
+TradeSide = Literal["buy", "sell"]
+
+_ZERO = Decimal("0.00")
+_PAISA = Decimal("0.01")
+_RUPEE = Decimal("1")
+_HUNDRED = Decimal("100")
+_TEN_THOUSAND = Decimal("10000")
+_CRORE = Decimal("10000000")
+
+
+def _round_paisa(value: Decimal) -> Decimal:
+    """Round a Decimal amount half-up to the paisa (2 decimal places)."""
+    rounded = value.quantize(_PAISA, rounding=ROUND_HALF_UP)
+    return _ZERO if rounded == 0 else rounded
+
+
+def _round_rupee(value: Decimal) -> Decimal:
+    """Round a Decimal amount half-up to the nearest rupee, formatted to paisa scale."""
+    rounded = value.quantize(_RUPEE, rounding=ROUND_HALF_UP).quantize(_PAISA)
+    return _ZERO if rounded == 0 else rounded
+
+
+def _to_notional_decimal(notional: float) -> Decimal:
+    """Validate and convert a float notional to an exact Decimal without binary float noise."""
+    if not math.isfinite(notional) or notional < 0.0:
+        raise ValueError(f"notional must be finite and non-negative, got {notional!r}")
+    return _ZERO if notional == 0.0 else Decimal(str(notional))
+
+
+def _validate_side(side: TradeSide) -> None:
+    """Validate that trade side is 'buy' or 'sell'."""
+    if side not in ("buy", "sell"):
+        raise ValueError(f"side must be 'buy' or 'sell', got {side!r}")
+
+
+def _raw_charge(value: Decimal, row: RateRow, side: TradeSide) -> Decimal:
+    """Compute unrounded charge for a single scheduled RateRow."""
+    if row.side != "both" and row.side != side:
+        return _ZERO
+    divisor = _HUNDRED if row.unit == "percent" else _CRORE
+    return value * row.rate / divisor
+
+
+@dataclass(frozen=True, slots=True)
+class FeeLine:
+    """Single itemized fee line on a contract note.
+
+    Valid names are: brokerage, stt, exchange, ipft, sebi, stamp, gst.
+    """
+
+    name: str
+    amount: Decimal
+
+
+@runtime_checkable
+class CostModel(Protocol):
+    """Protocol for computing itemized trade fees on a given trading day."""
+
+    def fees(self, day: date, side: TradeSide, notional: float) -> tuple[FeeLine, ...]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class IndiaDelivery:
+    """Dated NSE cash-market equity delivery statutory and brokerage cost model.
+
+    Always returns all seven FeeLines in exact order:
+    brokerage, stt, exchange, ipft, sebi, stamp, gst.
+
+    Rates and tax bases are looked up by trade date from the dated NSE/SEBI/CBIC schedule
+    (including NSE/FATAX/20990, NSE/FA/46730, NSE/FA/56129, NSE/FA/61137, NSE/FA/64232,
+    NSE/FA/73061, NSE/FA/44514, NCL/CMPT/43115, NSE/FATAX/52993).
+    """
+
+    brokerage_per_order: Decimal = Decimal("0")
+
+    def __post_init__(self) -> None:
+        if not self.brokerage_per_order.is_finite() or self.brokerage_per_order < 0:
+            raise ValueError(
+                "brokerage_per_order must be finite and non-negative, "
+                f"got {self.brokerage_per_order!r}"
+            )
+
+    def fees(self, day: date, side: TradeSide, notional: float) -> tuple[FeeLine, ...]:
+        """Compute all seven itemized delivery charges for one leg."""
+        _validate_side(side)
+        value = _to_notional_decimal(notional)
+
+        stt_row = rate_in_force("stt_delivery", day)
+        txn_row = rate_in_force("nse_txn", day)
+        ipft_row = rate_in_force("nse_ipft", day)
+        sebi_row = rate_in_force("sebi_turnover_fee", day)
+        stamp_row = rate_in_force("stamp_duty_delivery", day)
+        tax_row = rate_in_force("indirect_tax", day)
+
+        brokerage = _round_paisa(self.brokerage_per_order)
+        stt = _round_rupee(_raw_charge(value, stt_row, side))
+        exchange = _round_paisa(_raw_charge(value, txn_row, side))
+        ipft = _round_paisa(_raw_charge(value, ipft_row, side))
+        sebi = _round_paisa(_raw_charge(value, sebi_row, side))
+        stamp = _round_rupee(_raw_charge(value, stamp_row, side))
+
+        rounded_by_component: dict[str, Decimal] = {
+            "brokerage": brokerage,
+            "nse_txn": exchange,
+            "nse_ipft": ipft,
+            "sebi_turnover_fee": sebi,
+        }
+        tax_base = _ZERO
+        for part in tax_row.base.split("+"):
+            tax_base += rounded_by_component[part]
+        gst = _round_paisa(tax_base * tax_row.rate / _HUNDRED)
+
+        return (
+            FeeLine("brokerage", brokerage),
+            FeeLine("stt", stt),
+            FeeLine("exchange", exchange),
+            FeeLine("ipft", ipft),
+            FeeLine("sebi", sebi),
+            FeeLine("stamp", stamp),
+            FeeLine("gst", gst),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class BrokerageOnly:
+    """Naive cost model charging only a flat per-order brokerage and omitting statutory fees."""
+
+    brokerage_per_order: Decimal
+
+    def __post_init__(self) -> None:
+        if not self.brokerage_per_order.is_finite() or self.brokerage_per_order < 0:
+            raise ValueError(
+                "brokerage_per_order must be finite and non-negative, "
+                f"got {self.brokerage_per_order!r}"
+            )
+
+    def fees(self, day: date, side: TradeSide, notional: float) -> tuple[FeeLine, ...]:
+        """Return only the brokerage FeeLine (or an empty tuple if brokerage rate is zero)."""
+        _validate_side(side)
+        _to_notional_decimal(notional)
+        if self.brokerage_per_order == 0:
+            return ()
+        return (FeeLine("brokerage", _round_paisa(self.brokerage_per_order)),)
+
+
+@dataclass(frozen=True, slots=True)
+class FlatBps:
+    """Simple proportional cost model charging a flat basis-point rate on trade notional."""
+
+    bps: float
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.bps) or self.bps < 0.0:
+            raise ValueError(f"bps must be finite and non-negative, got {self.bps!r}")
+
+    def fees(self, day: date, side: TradeSide, notional: float) -> tuple[FeeLine, ...]:
+        """Return a single brokerage FeeLine for bps on notional (or empty tuple if bps is 0)."""
+        _validate_side(side)
+        value = _to_notional_decimal(notional)
+        if self.bps == 0.0:
+            return ()
+        amount = _round_paisa(value * Decimal(str(self.bps)) / _TEN_THOUSAND)
+        return (FeeLine("brokerage", amount),)
