@@ -75,9 +75,18 @@ def scan_text(text: str, where: str, forbidden: list[str] | None) -> list[Hit]:
     return hits
 
 
+def _toplevel() -> Path:
+    # Git operations act on the checkout the command runs in (a worktree included). The
+    # forbidden list is still read from this script's own repository, the only copy.
+    out = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"], check=True, capture_output=True, text=True
+    ).stdout
+    return Path(out.strip())
+
+
 def _git(*args: str) -> str:
     return subprocess.run(
-        ["git", *args], cwd=ROOT, check=True, capture_output=True, text=True
+        ["git", *args], cwd=_toplevel(), check=True, capture_output=True, text=True
     ).stdout
 
 
@@ -93,7 +102,7 @@ def scan_tracked(forbidden: list[str] | None) -> list[Hit]:
     for name in _git("ls-files", "-z").split("\0"):
         if not name:
             continue
-        path = ROOT / name
+        path = _toplevel() / name
         if not path.is_file():
             continue
         text = _decode(path.read_bytes())
@@ -109,7 +118,7 @@ def scan_staged(forbidden: list[str] | None) -> list[Hit]:
         if not name:
             continue
         blob = subprocess.run(
-            ["git", "show", f":{name}"], cwd=ROOT, check=True, capture_output=True
+            ["git", "show", f":{name}"], cwd=_toplevel(), check=True, capture_output=True
         ).stdout
         text = _decode(blob)
         if text is not None:
