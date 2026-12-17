@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import math
+from collections.abc import Mapping
 from datetime import date, timedelta
 
 import pytest
@@ -16,6 +18,7 @@ from btforensics.engine.fixtures import (
     fixture_split,
     fixture_stops,
 )
+from btforensics.engine.record import LedgerRow
 from btforensics.integrity.invariants import (
     FILL_RULES,
     INVARIANTS,
@@ -32,6 +35,16 @@ def _run(market: Market, **cfg: object) -> RunRecord:
 
 
 STOPS = {"stop_pct": STOPS_CONFIG.stop_pct, "target_pct": STOPS_CONFIG.target_pct}
+
+
+class _Idle:
+    name = "idle"
+
+    def prepare(self, adj_close: Mapping[str, tuple[float, ...]], cfg: ExecutionConfig) -> object:
+        return None
+
+    def decide(self, state: object, t: int, symbols: tuple[str, ...]) -> Mapping[str, float]:
+        return {}
 
 
 def _by_name(results: tuple[ProbeResult, ...]) -> dict[str, ProbeResult]:
@@ -141,12 +154,62 @@ def test_wrong_annualisation_breaks_recompute() -> None:
     assert "ann_factor" in res["M-recompute"].detail
 
 
-def test_recompute_matches_the_clean_engine_exactly() -> None:
+def test_recompute_matches_the_clean_engine_within_tolerance() -> None:
+    """A different route to the same definitions: equal to rounding, not bit for bit."""
     market = fixture_rate()
     rec = _run(market)
     again = recompute_metrics(rec, market)
     for key in ("total_return", "cagr", "sharpe", "max_drawdown", "ann_factor"):
-        assert again[key] == rec.metrics[key], key
+        assert math.isclose(again[key], rec.metrics[key], rel_tol=1e-9, abs_tol=1e-12), key
+
+
+NAN, INF = math.nan, math.inf
+
+
+@pytest.mark.parametrize(
+    ("equity", "want"),
+    [
+        # returns 0.01, -2/101, 3/99, 0: mean 0.00512526, population sd 0.0180640
+        ([101.0, 99.0, 102.0, 102.0], (0.02, 1.02**63 - 1, 4.503893214633518, 2 / 101)),
+        ([101.0, -5.0], (-1.05, -1.0, -15.57484890096279, 1 + 5 / 101)),  # total loss
+        ([101.0, NAN, 102.0], (0.02, 1.02**84 - 1, NAN, 0.0)),  # NaN rows hold no drawdown
+        ([101.0, INF, 102.0], (0.02, 1.02**84 - 1, NAN, 1.0)),
+        ([101.0, INF], (INF, INF, NAN, 0.0)),
+    ],
+)
+def test_recompute_by_hand(equity: list[float], want: tuple[float, float, float, float]) -> None:
+    """Equity after 100 of initial cash, daily dates, no rate: the four path metrics."""
+    market = fixture_gbm()
+    rows = tuple(LedgerRow(i, 0.0, (), e) for i, e in enumerate(equity))
+    rec = dataclasses.replace(_run(market), ledger=rows, initial_cash=100.0)
+    got = recompute_metrics(rec, market)
+    keys = ("total_return", "cagr", "sharpe", "max_drawdown")
+    for key, value in zip(keys, want, strict=True):
+        if math.isfinite(value):
+            assert math.isclose(got[key], value, rel_tol=1e-12, abs_tol=1e-15), key
+        else:
+            assert got[key].hex() == value.hex(), key
+    assert got["ann_factor"] == 252.0
+
+
+def test_flat_equity_leaves_sharpe_undefined_and_no_drawdown() -> None:
+    market = fixture_gbm()
+    rows = tuple(LedgerRow(i, 0.0, (), 100.0) for i in range(3))
+    rec = dataclasses.replace(_run(market), ledger=rows, initial_cash=100.0)
+    got = recompute_metrics(rec, market)
+    assert "sharpe" not in got
+    assert (got["total_return"], got["cagr"], got["max_drawdown"]) == (0.0, 0.0, 0.0)
+
+
+def test_a_strategy_that_never_trades_passes_recompute_on_a_rate() -> None:
+    """All-cash equity compounds at the rate: excess returns are rounding noise, whose
+    Sharpe ratio the engine reports but the certifier does not compare."""
+    market = fixture_rate()
+    rec = make_backtest(_Idle(), ExecutionConfig())(market)
+    assert not rec.fills
+    res = _by_name(check_invariants(rec, market))["M-recompute"]
+    assert res.verdict == "PASS", res.detail
+    assert res.live == 4 and "sharpe not compared" in res.detail
 
 
 def test_nothing_to_check_is_no_evidence() -> None:

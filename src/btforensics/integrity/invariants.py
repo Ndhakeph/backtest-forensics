@@ -24,7 +24,7 @@ import statistics
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import date
-from itertools import pairwise
+from itertools import accumulate, pairwise
 
 from btforensics.data import CLOSE_MIN, Market
 from btforensics.engine.record import METRIC_KEYS, RunRecord
@@ -42,6 +42,7 @@ INVARIANTS = (
 ABS_TOL, REL_TOL = 1e-6, 1e-9
 PRICE_EPS = 1e-9
 SOLVENCY_EPS = 1e-9
+SD_FLOOR = 1e-12  # per-bar sd of excess returns below which Sharpe is rounding noise
 
 
 def _close(a: float, b: float) -> bool:
@@ -210,55 +211,78 @@ def published_rf(market: Market) -> tuple[float, ...] | None:
     return tuple(out)
 
 
-def _div(num: float, den: float) -> float:
-    return num / den if den != 0 else math.nan
+def _sharpe(x: Sequence[float], ann: float) -> float | None:
+    """Annualised mean over population sd, two passes with exact sums. NaN if any x is not
+    finite; None (undefined) when the sd is at most ``SD_FLOOR``, since a Sharpe ratio of
+    rounding noise (an all-cash book earning exactly the rate) means nothing."""
+    if not all(math.isfinite(xi) for xi in x):
+        return math.nan
+    mean = math.fsum(x) / len(x)
+    sd = math.sqrt(math.fsum((xi - mean) ** 2 for xi in x) / len(x))
+    return mean / sd * math.sqrt(ann) if sd > SD_FLOOR else None
+
+
+def _max_drawdown(equity: Sequence[float]) -> float:
+    """Largest 1 - equity / running peak, the peak starting at the first row; rows where the
+    ratio is undefined (NaN, or a peak <= 0) are skipped, and no fall at all is 0."""
+    peaks = accumulate(equity, max)
+    drops = [1.0 - e / p for e, p in zip(equity, peaks, strict=True) if p > 0]
+    return max([0.0, *(d for d in drops if not math.isnan(d))])
+
+
+def _cagr(growth: float, years: float) -> float:
+    """exp(log(growth) / years) - 1; a final equity at or below zero is a total loss."""
+    if math.isnan(growth):
+        return math.nan
+    if growth <= 0:
+        return -1.0
+    try:
+        return math.expm1(math.log(growth) / years)
+    except OverflowError:
+        return math.inf
 
 
 def recompute_metrics(rec: RunRecord, market: Market) -> dict[str, float]:
-    """Metrics from ledger equity: excess-return Sharpe on population sd, true annualisation.
+    """The certifier's own metrics from ledger equity, written apart from the engine's code.
 
-    Returns are measured against the previous equity, the first against initial cash.
-    Drawdown runs from the first equity; CAGR uses growth ** (ann / bars) - 1.
+    Definitions: simple returns against the previous equity (the first against initial
+    cash); Sharpe on returns in excess of the published rate, population sd, times
+    sqrt(ann); drawdown from a running peak that starts at the first row; CAGR through logs
+    over n / ann years; ann from the calendar. The engine's metrics are read only to compare.
+    Sharpe is left out when it is undefined (see ``_sharpe``).
     """
     ann = true_ann_factor(market.dates)
     rf_all = published_rf(market)
     equity = [row.equity for row in rec.ledger]
-    rf = [rf_all[row.bar] if rf_all is not None else 0.0 for row in rec.ledger]
-    prev = [rec.initial_cash, *equity[:-1]]
-    x = [_div(e, p) - 1.0 - rfi / ann for e, p, rfi in zip(equity, prev, rf, strict=True)]
-    mean = sum(x) / len(x)
-    sd = math.sqrt(sum((xi - mean) * (xi - mean) for xi in x) / len(x))
-    sharpe = mean / sd * math.sqrt(ann) if sd != 0 else 0.0
-    peak, mdd = equity[0], 0.0
-    for e in equity:
-        peak = e if e > peak else peak
-        dd = 1.0 - _div(e, peak) if peak > 0 else math.nan
-        mdd = dd if dd > mdd else mdd
+    before = [rec.initial_cash, *equity[:-1]]
+    excess = [
+        (e - b) / b - (rf_all[row.bar] if rf_all is not None else 0.0) / ann if b != 0 else math.nan
+        for row, e, b in zip(rec.ledger, equity, before, strict=True)
+    ]
     growth = equity[-1] / rec.initial_cash
-    if growth > 0:
-        try:
-            cagr = float(growth ** (ann / len(equity))) - 1.0
-        except OverflowError:
-            cagr = math.inf
-    else:
-        cagr = -1.0 if growth <= 0 else math.nan
-    return {
+    out = {
         "total_return": growth - 1.0,
-        "cagr": cagr,
-        "sharpe": sharpe,
-        "max_drawdown": mdd,
+        "cagr": _cagr(growth, len(equity) / ann),
+        "max_drawdown": _max_drawdown(equity),
         "ann_factor": ann,
     }
+    sharpe = _sharpe(excess, ann)
+    if sharpe is not None:
+        out["sharpe"] = sharpe
+    return out
 
 
 def _recompute(rec: RunRecord, market: Market) -> ProbeResult:
     if not rec.ledger:
         return _summary("M-recompute", 0, [], "")
     again = recompute_metrics(rec, market)
-    wrong = [k for k in METRIC_KEYS if not _close(rec.metrics[k], again[k])]
+    keys = [k for k in METRIC_KEYS if k in again]
+    wrong = [k for k in keys if not _close(rec.metrics[k], again[k])]
     detail = ", ".join(f"{k} reported {rec.metrics[k]!r} vs {again[k]!r}" for k in wrong)
-    head = f"{len(wrong)} of {len(METRIC_KEYS)} metrics differ"
-    n = len(METRIC_KEYS)
+    head = f"{len(wrong)} of {len(keys)} metrics differ"
+    if len(keys) < len(METRIC_KEYS):
+        head += "; sharpe not compared (excess returns are rounding noise)"
+    n = len(keys)
     return probe_result(
         "M-recompute", n, n, len(wrong), 0, None, f"{head}; {detail}" if wrong else head
     )
