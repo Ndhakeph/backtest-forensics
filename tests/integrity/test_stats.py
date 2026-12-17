@@ -7,12 +7,8 @@ from typing import Any
 
 import pytest
 
-from btforensics.integrity.stats import (
-    beta_ppf,
-    betainc_regularized,
-    clopper_pearson,
-    detection_bound,
-)
+from btforensics.integrity import stats
+from btforensics.integrity.stats import clopper_pearson, detection_bound
 
 
 @pytest.mark.parametrize(
@@ -22,6 +18,7 @@ from btforensics.integrity.stats import (
         (5, 10, 0.1871, 0.8129),
         (10, 10, 0.6915, 1.0),
         (1, 20, 0.0013, 0.2487),
+        (32, 32, 0.8911, 1.0),
     ],
 )
 def test_clopper_pearson_matches_reference_values(
@@ -35,46 +32,31 @@ def test_clopper_pearson_matches_reference_values(
     assert upper == pytest.approx(expected_upper, abs=5e-5)
 
 
-def test_betainc_known_values() -> None:
-    assert betainc_regularized(2.0, 2.0, 0.5) == pytest.approx(0.5, abs=1e-12)
-    assert betainc_regularized(1.0, 1.0, 0.3) == pytest.approx(0.3, abs=1e-12)
-    assert betainc_regularized(1.0, 3.0, 0.2) == pytest.approx(1.0 - (1.0 - 0.2) ** 3, abs=1e-12)
-    assert betainc_regularized(1.0, 3.0, 0.8) == pytest.approx(1.0 - (1.0 - 0.8) ** 3, abs=1e-12)
-    assert betainc_regularized(2.0, 3.0, 0.0) == 0.0
-    assert betainc_regularized(2.0, 3.0, 1.0) == 1.0
+@pytest.mark.parametrize("n", [1, 7, 32, 1000, 5000])
+def test_all_or_nothing_limits_have_a_closed_form(n: int) -> None:
+    """With k = n the lower limit solves p**n = alpha/2; with k = 0 the upper is its mirror."""
+    edge = 0.025 ** (1.0 / n)
+    assert clopper_pearson(n, n)[0] == pytest.approx(edge, abs=1e-9)
+    assert clopper_pearson(0, n)[1] == pytest.approx(1.0 - edge, abs=1e-9)
 
 
-@pytest.mark.parametrize("a", [0.5, 1.0, 2.0, 5.0])
-@pytest.mark.parametrize("b", [0.5, 1.0, 2.0, 5.0])
-@pytest.mark.parametrize("q", [0.025, 0.5, 0.975])
-def test_beta_ppf_inverts_betainc(a: float, b: float, q: float) -> None:
-    x = beta_ppf(q, a, b)
-    assert 0.0 <= x <= 1.0
-    assert betainc_regularized(a, b, x) == pytest.approx(q, abs=1e-9)
+def test_large_n_half_is_symmetric_and_near_the_normal_interval() -> None:
+    lower, upper = clopper_pearson(2500, 5000)
+    assert lower == pytest.approx(1.0 - upper, abs=1e-9)
+    half = 1.959964 * math.sqrt(0.25 / 5000)
+    assert lower == pytest.approx(0.5 - half, abs=5e-4)
+    assert upper == pytest.approx(0.5 + half, abs=5e-4)
 
 
-def test_beta_ppf_endpoints() -> None:
-    assert beta_ppf(0.0, 2.0, 3.0) == 0.0
-    assert beta_ppf(1.0, 2.0, 3.0) == 1.0
+def test_only_the_interval_and_the_bound_are_public() -> None:
+    assert stats.__all__ == ["clopper_pearson", "detection_bound"]
+    assert not hasattr(stats, "betainc_regularized")
+    assert not hasattr(stats, "beta_ppf")
 
 
 @pytest.mark.parametrize(
     ("func", "args"),
     [
-        (betainc_regularized, (0.0, 1.0, 0.5)),
-        (betainc_regularized, (-1.0, 1.0, 0.5)),
-        (betainc_regularized, (1.0, 0.0, 0.5)),
-        (betainc_regularized, (1.0, -2.0, 0.5)),
-        (betainc_regularized, (math.nan, 1.0, 0.5)),
-        (betainc_regularized, (1.0, math.inf, 0.5)),
-        (betainc_regularized, (1.0, 1.0, -0.01)),
-        (betainc_regularized, (1.0, 1.0, 1.01)),
-        (betainc_regularized, (1.0, 1.0, math.nan)),
-        (beta_ppf, (-0.1, 1.0, 1.0)),
-        (beta_ppf, (1.1, 1.0, 1.0)),
-        (beta_ppf, (math.nan, 1.0, 1.0)),
-        (beta_ppf, (0.5, 0.0, 1.0)),
-        (beta_ppf, (0.5, 1.0, -1.0)),
         (clopper_pearson, (0, 0, 0.05)),
         (clopper_pearson, (0, -5, 0.05)),
         (clopper_pearson, (-1, 10, 0.05)),
