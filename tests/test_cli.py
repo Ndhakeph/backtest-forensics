@@ -1,0 +1,60 @@
+"""``btf``: the mutants subcommand prints the report, writes JSON, and exits on mismatch."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from pathlib import Path
+
+import pytest
+
+from btforensics.cli import main
+from btforensics.mutants import catalogue
+
+
+def test_cli_mutants_only_flag(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    out = tmp_path / "rows.json"
+    code = main(["mutants", "--r", "8", "--seed", "0", "--only", "C0a,T4", "--json", str(out)])
+    text = capsys.readouterr().out
+    assert code == 0, text
+    assert "Planted defects caught: 1/1" in text
+    assert "Controls flagged: 0/1" in text
+    assert "| T4 | temporal | FAIL | FAIL | F-samebar |" in text
+    data = json.loads(out.read_text())
+    assert [r["id"] for r in data["rows"]] == ["T4", "C0a"]  # catalogue order
+    assert data["rows"][0]["failing"] == ["F-samebar"]
+    assert data["summary"]["planted"] == 1 and data["summary"]["mismatches"] == []
+    assert data["r"] == 8 and data["seed"] == 0
+
+
+def test_runner_mismatch_exits_one(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rows = tuple(
+        dataclasses.replace(m, expected="FAIL", expected_probes=frozenset({"F-future"}))
+        if m.id == "C0a"
+        else m
+        for m in catalogue.CATALOGUE
+    )
+    monkeypatch.setattr(catalogue, "CATALOGUE", rows)
+    assert main(["mutants", "--r", "4", "--only", "C0a"]) == 1
+    assert "Mismatches: C0a" in capsys.readouterr().out
+
+
+def test_unknown_id_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["mutants", "--only", "C0a,NOPE"])
+    assert exc.value.code == 2
+    assert "NOPE" in capsys.readouterr().err
+
+
+def test_a_subcommand_is_required() -> None:
+    with pytest.raises(SystemExit) as exc:
+        main([])
+    assert exc.value.code == 2
+
+
+def test_r_below_one_is_a_usage_error() -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["mutants", "--r", "0"])
+    assert exc.value.code == 2

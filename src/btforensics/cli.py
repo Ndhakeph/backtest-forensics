@@ -1,0 +1,83 @@
+"""``btf``: the command line. ``btf mutants`` runs the catalogue and exits 1 on any mismatch."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections.abc import Sequence
+from pathlib import Path
+
+from btforensics.mutants import catalogue
+from btforensics.mutants.runner import Row, Summary, render, run_catalogue, summary
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="btf", description="Cross-examine a backtest.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    mutants = sub.add_parser("mutants", help="certify the mutant catalogue")
+    mutants.add_argument("--r", type=int, default=32, help="samples per probe")
+    mutants.add_argument("--seed", type=int, default=0)
+    mutants.add_argument("--only", help="comma-separated ids, e.g. T4,X4")
+    mutants.add_argument("--json", type=Path, help="also write rows and summary as JSON")
+    return parser
+
+
+def _payload(rows: Sequence[Row], s: Summary, r: int, seed: int) -> dict[str, object]:
+    return {
+        "r": r,
+        "seed": seed,
+        "rows": [
+            {
+                "id": x.mutant.id,
+                "class": x.mutant.cls,
+                "expected": x.mutant.expected,
+                "expected_probes": sorted(x.mutant.expected_probes),
+                "actual": x.actual,
+                "failing": sorted(x.failing),
+                "matches": x.matches,
+                "probes": [
+                    {
+                        "probe": p.probe,
+                        "verdict": p.verdict,
+                        "samples": p.samples,
+                        "live": p.live,
+                        "detected": p.detected,
+                        "errors": p.errors,
+                        "first_bar": p.first_bar,
+                        "ci": list(p.ci) if p.ci is not None else None,
+                    }
+                    for p in x.certificate.results
+                ],
+            }
+            for x in rows
+        ],
+        "summary": {
+            "planted": s.planted,
+            "caught": s.caught,
+            "ci": list(s.ci) if s.ci is not None else None,
+            "future_only_caught": list(s.future_only_caught),
+            "fill_time_added": list(s.samebar_only_caught),
+            "ledger_metric_added": list(s.ledger_metric_caught),
+            "survivors_by_design": [i for i, _ in s.survivors_by_design],
+            "controls_flagged": list(s.controls_false_positive),
+            "mismatches": list(s.mismatches),
+        },
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    only = [i.strip() for i in args.only.split(",") if i.strip()] if args.only else None
+    if only is not None:
+        unknown = sorted(set(only) - {m.id for m in catalogue.CATALOGUE})
+        if unknown:
+            parser.error(f"unknown mutant ids: {', '.join(unknown)}")
+    if args.r < 1:
+        parser.error(f"--r must be at least 1, got {args.r}")
+    rows = run_catalogue(r=args.r, seed=args.seed, only=only)
+    s = summary(rows)
+    print(render(rows, s), end="")
+    if args.json is not None:
+        args.json.write_text(json.dumps(_payload(rows, s, args.r, args.seed), indent=2) + "\n")
+    return 1 if s.mismatches else 0

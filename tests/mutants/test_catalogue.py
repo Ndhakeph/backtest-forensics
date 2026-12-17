@@ -1,0 +1,82 @@
+"""The catalogue: 25 rows, every expected probe is one the certifier emits."""
+
+from __future__ import annotations
+
+from btforensics.engine import ExecutionConfig, ZMeanReversion, adjustment_factors, make_backtest
+from btforensics.engine.fixtures import fixture_gbm, fixture_split
+from btforensics.integrity import INVARIANTS, PROBES
+from btforensics.mutants.catalogue import CATALOGUE, CapturedFrame, vendor_adjusted
+
+KNOWN = frozenset(PROBES) | frozenset(INVARIANTS)
+CONTROLS = {"E1", "B1", "C0a", "C0b", "C1"}
+
+
+def test_catalogue_ids_unique_and_probe_names_known() -> None:
+    ids = [m.id for m in CATALOGUE]
+    assert len(ids) == len(set(ids)) == 25
+    for m in CATALOGUE:
+        assert m.expected_probes <= KNOWN, (m.id, m.expected_probes - KNOWN)
+        assert m.why and m.title
+        if m.expected == "FAIL":
+            assert m.expected_probes, m.id
+        else:
+            assert not m.expected_probes, m.id
+
+
+def test_eighteen_planted_two_survivors_five_controls() -> None:
+    planted = [m.id for m in CATALOGUE if m.expected == "FAIL"]
+    assert len(planted) == 18
+    assert [m.id for m in CATALOGUE if m.cls == "blind-spot"] == ["T7", "K1"]
+    assert {m.id for m in CATALOGUE if m.cls in ("equivalent", "boundary", "control")} == CONTROLS
+
+
+def test_amended_expectations() -> None:
+    by_id = {m.id: m for m in CATALOGUE}
+    leak = frozenset({"F-future", "F-truncate", "F-samebar"})
+    for i in ("T1", "T2", "T3"):
+        assert by_id[i].expected_probes == leak
+    for i in ("T4", "X4", "X5"):
+        assert by_id[i].expected_probes == {"F-samebar"}
+    assert by_id["T5"].expected_probes == {"F-actions", "F-truncate"}
+
+
+def test_captured_frame_ignores_the_frame_it_is_given() -> None:
+    strategy = CapturedFrame()
+    cfg = ExecutionConfig(zscore="full_sample")
+    garbage = {s: (1.0,) * 300 for s in fixture_gbm().symbols}
+    assert strategy.prepare(garbage, cfg) == strategy.prepare({}, cfg)
+
+
+def test_captured_frame_runs_the_same_leak_as_t3() -> None:
+    """Same records as T3 on the fixture it captured, so the survival is the black box's."""
+    cfg = ExecutionConfig(zscore="full_sample")
+    t7 = make_backtest(CapturedFrame(), cfg)(fixture_gbm())
+    t3 = make_backtest(ZMeanReversion(), cfg)(fixture_gbm())
+    assert t7.decisions == t3.decisions
+    assert t7.fills == t3.fills
+    assert t7.ledger == t3.ledger
+
+
+def test_vendor_adjusted_bakes_the_back_adjustment_in() -> None:
+    raw = fixture_split()
+    vendor = vendor_adjusted()
+    assert vendor.actions == ()
+    assert vendor.aux == raw.aux
+    old, new = raw.bars_of("AAA"), vendor.bars_of("AAA")
+    k = adjustment_factors(old, [a for a in raw.actions if a.symbol == "AAA"], "full_sample_back")
+    assert new.close == tuple(c * f for c, f in zip(old.close, k, strict=True))
+    assert new.low == tuple(c * f for c, f in zip(old.low, k, strict=True))
+    assert new.volume == old.volume
+    assert vendor.bars_of("BBB") == raw.bars_of("BBB")
+
+
+def test_vendor_adjusted_leak_is_live() -> None:
+    """The reference engine decides differently on the vendor series than on raw data."""
+    clean = make_backtest(ZMeanReversion())
+    assert clean(vendor_adjusted()).decisions != clean(fixture_split()).decisions
+
+
+def test_every_row_builds() -> None:
+    for m in CATALOGUE:
+        assert len(m.market()) == 300
+        assert callable(m.backtest())
