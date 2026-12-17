@@ -14,7 +14,7 @@ from btforensics.mutants import catalogue
 
 def test_cli_mutants_only_flag(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     out = tmp_path / "rows.json"
-    code = main(["mutants", "--r", "8", "--seed", "0", "--only", "C0a,T4", "--json", str(out)])
+    code = main(["mutants", "--r", "16", "--seed", "0", "--only", "C0a,T4", "--json", str(out)])
     text = capsys.readouterr().out
     assert code == 0, text
     assert "Planted defects caught: 1/1" in text
@@ -24,7 +24,7 @@ def test_cli_mutants_only_flag(capsys: pytest.CaptureFixture[str], tmp_path: Pat
     assert [r["id"] for r in data["rows"]] == ["T4", "C0a"]  # catalogue order
     assert data["rows"][0]["failing"] == ["F-samebar"]
     assert data["summary"]["planted"] == 1 and data["summary"]["mismatches"] == []
-    assert data["r"] == 8 and data["seed"] == 0
+    assert data["r"] == 16 and data["seed"] == 0
     fill_time = data["summary"]["ablation"][1]
     assert fill_time["family"] == "fill-time" and fill_time["unique"] == ["T4"]
     assert data["summary"]["false_alarms"] == [0, 1]
@@ -40,7 +40,7 @@ def test_runner_mismatch_exits_one(
         for m in catalogue.CATALOGUE
     )
     monkeypatch.setattr(catalogue, "CATALOGUE", rows)
-    assert main(["mutants", "--r", "4", "--only", "C0a"]) == 1
+    assert main(["mutants", "--r", "16", "--only", "C0a"]) == 1
     assert "Mismatches: C0a" in capsys.readouterr().out
 
 
@@ -57,7 +57,18 @@ def test_a_subcommand_is_required() -> None:
     assert exc.value.code == 2
 
 
-def test_r_below_one_is_a_usage_error() -> None:
+@pytest.mark.parametrize("r", ["0", "8", "15"])
+def test_r_below_sixteen_is_a_usage_error(r: str, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
-        main(["mutants", "--r", "0"])
+        main(["mutants", "--r", r])
     assert exc.value.code == 2
+    assert "exact-set matching needs at least 16 samples" in capsys.readouterr().err
+
+
+def test_help_documents_the_floor_and_the_measured_stability(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        main(["mutants", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    assert "at least 16" in text and "seeds 0 to 14" in text

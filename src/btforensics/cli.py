@@ -10,12 +10,23 @@ from pathlib import Path
 from btforensics.mutants import catalogue
 from btforensics.mutants.runner import Row, Summary, render, run_catalogue, summary
 
+R_MIN = 16  # at r=2 several seeds mismatch: low-power probes miss, or see no live sample
+
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="btf", description="Cross-examine a backtest.")
     sub = parser.add_subparsers(dest="command", required=True)
     mutants = sub.add_parser("mutants", help="certify the mutant catalogue")
-    mutants.add_argument("--r", type=int, default=32, help="samples per probe")
+    mutants.add_argument(
+        "--r",
+        type=int,
+        default=32,
+        help=(
+            f"samples per probe, at least {R_MIN} (default 32). A row matches only if it "
+            "fails exactly its expected probes, and some of those detect a minority of "
+            "samples, so too few samples miss them. Measured at r=32: seeds 0 to 14 all exit 0."
+        ),
+    )
     mutants.add_argument("--seed", type=int, default=0)
     mutants.add_argument("--only", help="comma-separated ids, e.g. T4,X4")
     mutants.add_argument("--json", type=Path, help="also write rows and summary as JSON")
@@ -81,8 +92,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         unknown = sorted(set(only) - {m.id for m in catalogue.CATALOGUE})
         if unknown:
             parser.error(f"unknown mutant ids: {', '.join(unknown)}")
-    if args.r < 1:
-        parser.error(f"--r must be at least 1, got {args.r}")
+    if args.r < R_MIN:
+        parser.error(
+            f"--r must be at least {R_MIN}, got {args.r}: exact-set matching needs at least "
+            f"{R_MIN} samples per probe for low-power probes to fire"
+        )
     rows = run_catalogue(r=args.r, seed=args.seed, only=only)
     s = summary(rows)
     print(render(rows, s), end="")
