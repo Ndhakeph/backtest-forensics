@@ -10,6 +10,9 @@ market's raw bars), then compares. Tolerance: |a - b| <= 1e-6 + 1e-9 * max(|a|, 
 - L6-adverse: slippage never favours the trader.
 - M-recompute: reported metrics match a recomputation from ledger equity with the true
   annualisation factor and the published risk-free rate.
+- D-declared: every fill declares the execution instant and inputs that the certifier's
+  own ``FILL_RULES`` table gives its rule, so a fill cannot excuse itself from the
+  fill-time rule by claiming to read more, or to execute later, than its rule allows.
 
 An invariant with nothing to check is NO-EVIDENCE.
 """
@@ -25,9 +28,17 @@ from itertools import pairwise
 
 from btforensics.data import CLOSE_MIN, Market
 from btforensics.engine.record import METRIC_KEYS, RunRecord
-from btforensics.integrity.probes import ProbeResult, probe_result
+from btforensics.integrity.probes import FILL_RULES, ProbeResult, probe_result
 
-INVARIANTS = ("L1-cash", "L3-solvency", "L4-range", "L5-position", "L6-adverse", "M-recompute")
+INVARIANTS = (
+    "L1-cash",
+    "L3-solvency",
+    "L4-range",
+    "L5-position",
+    "L6-adverse",
+    "M-recompute",
+    "D-declared",
+)
 ABS_TOL, REL_TOL = 1e-6, 1e-9
 PRICE_EPS = 1e-9
 SOLVENCY_EPS = 1e-9
@@ -152,6 +163,26 @@ def _adverse(rec: RunRecord) -> ProbeResult:
     return _summary("L6-adverse", len(rec.fills), bad, detail)
 
 
+def _declared(rec: RunRecord) -> ProbeResult:
+    detail = ""
+    bad: list[int] = []
+    for f in rec.fills:
+        entry = FILL_RULES.get(f.rule)
+        if entry is not None and (f.exec_time, frozenset(f.inputs)) == (
+            (f.bar, entry[0]),
+            entry[1],
+        ):
+            continue
+        if not bad:
+            allowed = "no such rule" if entry is None else f"{entry[0]} reading {sorted(entry[1])}"
+            detail = (
+                f"{f.symbol} bar {f.bar} {f.rule} declares {f.exec_time} reading "
+                f"{sorted(f.inputs)}; the table allows {allowed}"
+            )
+        bad.append(f.bar)
+    return _summary("D-declared", len(rec.fills), bad, detail)
+
+
 # ------------------------------------------------------------ metrics
 
 
@@ -234,7 +265,7 @@ def _recompute(rec: RunRecord, market: Market) -> ProbeResult:
 
 
 def check_invariants(rec: RunRecord, market: Market) -> tuple[ProbeResult, ...]:
-    """L1-cash, L3-solvency, L4-range, L5-position, L6-adverse, M-recompute, in that order."""
+    """The invariants in ``INVARIANTS`` order."""
     return (
         _cash(rec),
         _solvency(rec),
@@ -242,4 +273,5 @@ def check_invariants(rec: RunRecord, market: Market) -> tuple[ProbeResult, ...]:
         _position(rec, market),
         _adverse(rec),
         _recompute(rec, market),
+        _declared(rec),
     )

@@ -213,6 +213,46 @@ def test_a_causal_same_open_engine_passes() -> None:
     assert c.verdict == "PASS", _show(c)
 
 
+# ---------------------------------------------------------------- self-declared metadata
+
+
+def _relabel(backtest: Backtest, inputs: tuple[str, ...] | None, next_bar: bool) -> Backtest:
+    """Rewrite only each fill's declared inputs or its exec_time stamp, nothing it did."""
+
+    def wrapped(market: Market) -> RunRecord:
+        rec = backtest(market)
+        fills = tuple(
+            dataclasses.replace(
+                f,
+                inputs=f.inputs if inputs is None else inputs,
+                exec_time=(f.bar + 1, 555) if next_bar else f.exec_time,
+            )
+            for f in rec.fills
+        )
+        return dataclasses.replace(rec, fills=fills)
+
+    return wrapped
+
+
+@pytest.mark.parametrize(
+    ("config", "cash", "inputs", "next_bar"),
+    [
+        pytest.param(("cap_volume", "same_bar"), 5e9, ("open", "volume"), False, id="X5-inputs"),
+        pytest.param(("cap_volume", "same_bar"), 5e9, None, True, id="X5-next-bar"),
+        pytest.param(("fill_price", "bar_best"), 1e6, ("open", "high", "low"), False, id="X2"),
+    ],
+)
+def test_relabelled_fills_still_fail_the_fill_time_rule(
+    config: tuple[str, object], cash: float, inputs: tuple[str, ...] | None, next_bar: bool
+) -> None:
+    """The certifier's own rule table, not the record, says what a fill may read and when."""
+    cfg = ExecutionConfig(**dict([config]))  # type: ignore[arg-type]
+    backtest = _relabel(make_backtest(ZMeanReversion(), cfg, initial_cash=cash), inputs, next_bar)
+    c = certify(backtest, fixture_gbm(), r=R_TABLE, seed=0)
+    assert c.verdict == "FAIL", _show(c)
+    assert {"D-declared", "F-samebar"} <= c.failing(), _show(c)
+
+
 # ---------------------------------------------------------------- errors under corruption
 
 CLEAN = make_backtest(ZMeanReversion())

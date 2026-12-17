@@ -7,10 +7,17 @@ from datetime import date, timedelta
 
 import pytest
 
-from btforensics.data import Market
+from btforensics.data import CLOSE_MIN, OPEN_MIN, Market
 from btforensics.engine import ExecutionConfig, RunRecord, ZMeanReversion, make_backtest
-from btforensics.engine.fixtures import fixture_gbm, fixture_rate, fixture_split
+from btforensics.engine.fixtures import (
+    STOPS_CONFIG,
+    fixture_gbm,
+    fixture_rate,
+    fixture_split,
+    fixture_stops,
+)
 from btforensics.integrity.invariants import (
+    FILL_RULES,
     INVARIANTS,
     check_invariants,
     published_rf,
@@ -22,6 +29,9 @@ from btforensics.integrity.probes import ProbeResult
 
 def _run(market: Market, **cfg: object) -> RunRecord:
     return make_backtest(ZMeanReversion(), ExecutionConfig(**cfg))(market)  # type: ignore[arg-type]
+
+
+STOPS = {"stop_pct": STOPS_CONFIG.stop_pct, "target_pct": STOPS_CONFIG.target_pct}
 
 
 def _by_name(results: tuple[ProbeResult, ...]) -> dict[str, ProbeResult]:
@@ -169,3 +179,61 @@ def test_published_rf_waits_for_publication() -> None:
     assert rf[1] == 0.065
     assert rf[60] == 0.065 and rf[61] == 0.070
     assert published_rf(fixture_gbm()) is None
+
+
+# ---------------------------------------------------------------- declared fill rules
+
+
+def _redeclare(rec: RunRecord, **fields: object) -> RunRecord:
+    return dataclasses.replace(
+        rec,
+        fills=tuple(dataclasses.replace(f, **fields) for f in rec.fills),  # type: ignore[arg-type]
+    )
+
+
+def test_fill_rule_table_is_the_certifiers_own() -> None:
+    table = dict(FILL_RULES)
+    assert table == {
+        "open": (OPEN_MIN, frozenset({"open"})),
+        "close": (CLOSE_MIN, frozenset({"close"})),
+        "stop": (OPEN_MIN, frozenset({"open", "high", "low"})),
+        "target": (OPEN_MIN, frozenset({"open", "high", "low"})),
+    }
+
+
+def test_engine_fills_match_the_table_on_every_fill_rule() -> None:
+    market = fixture_stops()
+    rules: set[str] = set()
+    for cfg in ({}, {"fill_timing": "same_close"}, STOPS, {"target_pct": 0.02}):
+        rec = _run(market, **cfg)
+        res = _by_name(check_invariants(rec, market))["D-declared"]
+        assert res.verdict == "PASS" and res.live == len(rec.fills), (cfg, res.detail)
+        rules |= {f.rule for f in rec.fills}
+    assert rules == set(FILL_RULES)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"inputs": ("open", "volume")},  # claims to read volume, which prints at the close
+        {"inputs": ()},  # claims to read nothing
+        {"exec_time": (999, 555)},  # stamped on another bar
+        {"rule": "vwap"},  # a rule the certifier has no entry for
+    ],
+)
+def test_a_fill_that_misdeclares_itself_fails_d_declared(fields: dict[str, object]) -> None:
+    market = fixture_gbm()
+    rec = _redeclare(_run(market), **fields)
+    res = _by_name(check_invariants(rec, market))["D-declared"]
+    assert res.verdict == "FAIL" and res.detected == len(rec.fills), res.detail
+    assert res.first_bar == rec.fills[0].bar
+
+
+def test_a_late_stamp_on_the_same_bar_fails_d_declared() -> None:
+    market = fixture_gbm()
+    rec = _run(market)
+    late = dataclasses.replace(
+        rec, fills=tuple(dataclasses.replace(f, exec_time=(f.bar, CLOSE_MIN)) for f in rec.fills)
+    )
+    res = _by_name(check_invariants(late, market))["D-declared"]
+    assert res.verdict == "FAIL" and "open" in res.detail

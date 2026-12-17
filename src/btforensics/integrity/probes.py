@@ -87,6 +87,25 @@ def probe_result(
 # ------------------------------------------------------------ canonical records
 
 
+FILL_RULES: dict[str, tuple[int, frozenset[str]]] = {
+    "open": (OPEN_MIN, frozenset({"open"})),
+    "close": (CLOSE_MIN, frozenset({"close"})),
+    "stop": (OPEN_MIN, frozenset({"open", "high", "low"})),
+    "target": (OPEN_MIN, frozenset({"open", "high", "low"})),
+}
+"""The certifier's own table: per fill rule, the minute of its own bar it executes at, and
+the fields of that bar it may read. Records are compared against this table, never against
+the ``exec_time`` and ``inputs`` a fill declares, and D-declared fails any fill whose
+declaration differs from it.
+
+An open fill reads open[t] at 09:15 and a close fill close[t] at 15:30. A stop or target
+fills at the open on a gap, or at its level once the bar touches it; both are stamped
+09:15 and may read open, high and low. Reading high and low at 09:15 is the one exemption
+from "nothing printing after the execution time": it is the intrabar assumption, since
+daily bars cannot say when inside the day a level was touched.
+"""
+
+
 @dataclass(frozen=True, slots=True)
 class Item:
     """One record item: when it happens, its bar, the fields it may read, and its identity."""
@@ -111,17 +130,29 @@ def _h(x: float) -> str:
     return float(x).hex()
 
 
+def _fill_item(bar: int, rule: str, declared: Instant, key: tuple[object, ...]) -> Item:
+    """A fill timed and scoped by ``FILL_RULES``; an unknown rule keeps its stamp, reads nothing."""
+    entry = FILL_RULES.get(rule)
+    if entry is None:
+        return Item(declared, bar, frozenset(), key)
+    return Item((bar, entry[0]), bar, entry[1], key)
+
+
 def canonical(rec: RunRecord) -> Canon:
-    """Every float as ``float.hex`` and every fee as ``str``, so equality is bit-identity."""
+    """Every float as ``float.hex`` and every fee as ``str``, so equality is bit-identity.
+
+    A fill's comparison instant and permitted inputs come from ``FILL_RULES`` by its rule,
+    not from what it declares; the declaration stays in the key, so it is still compared.
+    """
     decisions = tuple(
         Item(d.exec_time, d.bar, frozenset(), (d.bar, d.symbol, _h(d.weight), d.exec_time))
         for d in rec.decisions
     )
     fills = tuple(
-        Item(
-            f.exec_time,
+        _fill_item(
             f.bar,
-            frozenset(f.inputs),
+            f.rule,
+            f.exec_time,
             (
                 f.bar,
                 f.symbol,
