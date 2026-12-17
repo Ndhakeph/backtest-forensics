@@ -97,6 +97,8 @@ def test_a_caught_blind_spot_is_a_mismatch_not_a_survivor() -> None:
     text = render(rows, s)
     assert "Survivors by design: K1" in text.splitlines()
     assert "Mismatches: T7, C0a" in text.splitlines()
+    explained = text.split("## Survivors, explained")[1]
+    assert "- K1 " in explained and "T7" not in explained
 
 
 def test_no_planted_rows_renders_without_an_interval() -> None:

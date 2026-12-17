@@ -148,6 +148,7 @@ def render(rows: Sequence[Row], s: Summary) -> str:
     if s.mismatches:
         lines += ["", f"Mismatches: {', '.join(s.mismatches)}"]
     lines += ["", "## Survivors, explained", ""]
-    blind = [x.mutant for x in rows if x.mutant.cls == "blind-spot"]
+    survived = {i for i, _ in s.survivors_by_design}
+    blind = [x.mutant for x in rows if x.mutant.id in survived]
     lines += [f"- {m.id} ({m.title}): {m.why}." for m in blind] or ["- none in this run"]
     return "\n".join(lines) + "\n"
