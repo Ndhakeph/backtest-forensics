@@ -195,8 +195,11 @@ CATALOGUE: tuple[Mutant, ...] = (
         "T5",
         "temporal",
         "full-sample back adjustment",
-        "the vendor factor divides pre-split prices by a split not yet announced, pushing them "
-        "under the Rs 50 filter",
+        "the vendor factor divides pre-split prices by a split not yet announced (and scales "
+        "them by a dividend using a later close); which probe fails depends on the fixture's "
+        "price level against the Rs 50 filter: from Rs 120 the adjusted prices sit under it "
+        "until the announcement, so F-actions and F-truncate fail, while from Rs 600 they "
+        "clear it and only F-future does",
         {"F-actions", "F-truncate"},
         fixture_split,
         _zmr(C(adjustment="full_sample_back")),

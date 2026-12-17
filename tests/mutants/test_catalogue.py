@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
+from btforensics.data import FIELDS, Bars, Market
+from btforensics.data.synthetic import with_split_and_dividend
 from btforensics.engine import ExecutionConfig, ZMeanReversion, adjustment_factors, make_backtest
-from btforensics.engine.fixtures import fixture_gbm, fixture_rate, fixture_split
+from btforensics.engine.fixtures import SPLIT_START, fixture_gbm, fixture_rate, fixture_split
 from btforensics.integrity import INVARIANTS, PROBES, certify, check_invariants
 from btforensics.mutants.catalogue import CATALOGUE, CapturedFrame, vendor_adjusted
 
@@ -107,3 +111,35 @@ def test_x3_breaks_the_range_only_after_the_split() -> None:
     res = {p.probe: p for p in check_invariants(x3.backtest()(market), market)}["L4-range"]
     assert res.verdict == "FAIL" and res.first_bar is not None and res.first_bar >= split
     assert "after it" in x3.why and "from the split on" in x3.why
+
+
+def _split_from(start: float) -> Market:
+    """``fixture_split`` with AAA rescaled to open its history at ``start`` instead."""
+    market = fixture_gbm()
+    old = market.bars_of("AAA")
+    k = start / old.close[0]
+    scaled = Bars(*(tuple(x * k for x in getattr(old, f)) for f in FIELDS[:4]), old.volume)
+    bars = tuple(
+        scaled if s == "AAA" else b for s, b in zip(market.symbols, market.bars, strict=True)
+    )
+    return with_split_and_dividend(
+        dataclasses.replace(market, bars=bars),
+        "AAA",
+        split_at=150,
+        ratio=5.0,
+        div_at=220,
+        amount=2.0,
+    )
+
+
+@pytest.mark.slow
+def test_t5_probe_set_follows_the_price_level_not_the_defect() -> None:
+    """At Rs 120 the back-adjusted AAA sits under the Rs 50 filter until the split is
+    announced; at Rs 600 it clears the filter and the leak moves to future corruption."""
+    t5 = {m.id: m for m in CATALOGUE}["T5"]
+    assert _split_from(SPLIT_START) == fixture_split()
+    low = certify(t5.backtest(), _split_from(SPLIT_START), r=32, seed=0)
+    high = certify(t5.backtest(), _split_from(600.0), r=32, seed=0)
+    assert low.failing() == t5.expected_probes == {"F-actions", "F-truncate"}
+    assert high.failing() == {"F-future"}
+    assert "price level" in t5.why and "Rs 50 filter" in t5.why
