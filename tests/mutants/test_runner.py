@@ -63,7 +63,7 @@ def test_waterfall_partitions_the_caught_rows() -> None:
     assert tiers == s.caught
     assert s.ci is not None and s.ci[1] == 1.0
     assert [i for i, _ in s.survivors_by_design] == ["T7", "K1"]
-    assert s.controls_false_positive == (0, 5)
+    assert s.controls_false_positive == (0, 7)
     assert s.mismatches == ()
 
 
@@ -78,7 +78,7 @@ def test_render_headline_lines_present() -> None:
         "Added by the fill-time rule (same-bar, auxiliary, corporate actions): 5",
         "Added by ledger and metric invariants: 9",
         "Survivors by design: T7, K1",
-        "Controls flagged: 0/5",
+        "Controls flagged: 0/7",
     ):
         assert line in lines, line
     assert "| id | class | expected | actual | failing probes | detection | match |" in lines

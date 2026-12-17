@@ -1,19 +1,21 @@
-"""The catalogue: 25 rows, every expected probe is one the certifier emits."""
+"""The catalogue: 27 rows, every expected probe is one the certifier emits."""
 
 from __future__ import annotations
 
+import pytest
+
 from btforensics.engine import ExecutionConfig, ZMeanReversion, adjustment_factors, make_backtest
-from btforensics.engine.fixtures import fixture_gbm, fixture_split
-from btforensics.integrity import INVARIANTS, PROBES
+from btforensics.engine.fixtures import fixture_gbm, fixture_rate, fixture_split
+from btforensics.integrity import INVARIANTS, PROBES, certify
 from btforensics.mutants.catalogue import CATALOGUE, CapturedFrame, vendor_adjusted
 
 KNOWN = frozenset(PROBES) | frozenset(INVARIANTS)
-CONTROLS = {"E1", "B1", "C0a", "C0b", "C1"}
+CONTROLS = {"E1", "B1", "C0a", "C0b", "C1", "C2", "C3"}
 
 
 def test_catalogue_ids_unique_and_probe_names_known() -> None:
     ids = [m.id for m in CATALOGUE]
-    assert len(ids) == len(set(ids)) == 25
+    assert len(ids) == len(set(ids)) == 27
     for m in CATALOGUE:
         assert m.expected_probes <= KNOWN, (m.id, m.expected_probes - KNOWN)
         assert m.why and m.title
@@ -23,7 +25,7 @@ def test_catalogue_ids_unique_and_probe_names_known() -> None:
             assert not m.expected_probes, m.id
 
 
-def test_eighteen_planted_two_survivors_five_controls() -> None:
+def test_eighteen_planted_two_survivors_seven_controls() -> None:
     planted = [m.id for m in CATALOGUE if m.expected == "FAIL"]
     assert len(planted) == 18
     assert [m.id for m in CATALOGUE if m.cls == "blind-spot"] == ["T7", "K1"]
@@ -80,3 +82,18 @@ def test_every_row_builds() -> None:
     for m in CATALOGUE:
         assert len(m.market()) == 300
         assert callable(m.backtest())
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("mid", "fixture", "probe"), [("C2", fixture_split, "F-actions"), ("C3", fixture_rate, "F-aux")]
+)
+def test_controls_exercise_actions_and_aux(mid: str, fixture: object, probe: str) -> None:
+    """The clean engine on data with corporate actions, and with a rate, passes those probes."""
+    m = {x.id: x for x in CATALOGUE}[mid]
+    assert (m.cls, m.expected) == ("control", "PASS")
+    assert m.market() is fixture()  # type: ignore[operator]
+    c = certify(m.backtest(), m.market(), r=32, seed=0)
+    res = {p.probe: p for p in c.results}[probe]
+    assert c.verdict == "PASS"
+    assert res.verdict == "PASS" and res.live > 0, res.detail

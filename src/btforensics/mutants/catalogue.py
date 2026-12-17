@@ -2,8 +2,9 @@
 
 Each row is a market and a backtest, both built on demand, plus the verdict and the exact
 set of failing probes the certifier should report. The 18 FAIL rows are planted defects;
-E1, B1, C0a, C0b and C1 are controls that must pass; T7 and K1 are real leaks that a
-black-box certifier cannot see, kept to state its limits honestly.
+E1, B1 and C0a to C3 are controls that must pass (C2 and C3 put corporate actions and an
+auxiliary rate in front of the clean engine); T7 and K1 are real leaks that a black-box
+certifier cannot see, kept to state its limits honestly.
 """
 
 from __future__ import annotations
@@ -353,6 +354,24 @@ CATALOGUE: tuple[Mutant, ...] = (
         "gap-aware stops fill at the open the bar actually printed",
         fixture_stops,
         _zmr(STOPS_CONFIG),
+    ),
+    _pass(
+        "C2",
+        "control",
+        "reference engine on a split and a dividend",
+        "the clean engine adjusts only by actions already announced, so the corporate-action "
+        "probe sees nothing",
+        fixture_split,
+        _zmr(),
+    ),
+    _pass(
+        "C3",
+        "control",
+        "reference engine on a stepped risk-free rate",
+        "the clean engine accrues only rates already published, so the auxiliary-series probe "
+        "sees nothing",
+        fixture_rate,
+        _zmr(),
     ),
     _pass(
         "T7",
