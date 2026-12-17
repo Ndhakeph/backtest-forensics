@@ -281,7 +281,8 @@ CATALOGUE: tuple[Mutant, ...] = (
         "X3",
         "execution",
         "fill on the adjusted series",
-        "before the split the adjusted open is a price AAA never traded at",
+        "forward adjustment leaves prices unchanged before the split and multiplies them by "
+        "five after it, so from the split on the adjusted open is a price AAA never traded at",
         {"L4-range"},
         fixture_split,
         _zmr(C(fill_series="adjusted")),

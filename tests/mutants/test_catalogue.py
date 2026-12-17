@@ -6,7 +6,7 @@ import pytest
 
 from btforensics.engine import ExecutionConfig, ZMeanReversion, adjustment_factors, make_backtest
 from btforensics.engine.fixtures import fixture_gbm, fixture_rate, fixture_split
-from btforensics.integrity import INVARIANTS, PROBES, certify
+from btforensics.integrity import INVARIANTS, PROBES, certify, check_invariants
 from btforensics.mutants.catalogue import CATALOGUE, CapturedFrame, vendor_adjusted
 
 KNOWN = frozenset(PROBES) | frozenset(INVARIANTS)
@@ -97,3 +97,13 @@ def test_controls_exercise_actions_and_aux(mid: str, fixture: object, probe: str
     res = {p.probe: p for p in c.results}[probe]
     assert c.verdict == "PASS"
     assert res.verdict == "PASS" and res.live > 0, res.detail
+
+
+def test_x3_breaks_the_range_only_after_the_split() -> None:
+    """Forward adjustment is 1 before the split and 5 after it, so every bad fill is later."""
+    x3 = {m.id: m for m in CATALOGUE}["X3"]
+    market = x3.market()
+    split = next(a.ex_index for a in market.actions if a.kind == "split")
+    res = {p.probe: p for p in check_invariants(x3.backtest()(market), market)}["L4-range"]
+    assert res.verdict == "FAIL" and res.first_bar is not None and res.first_bar >= split
+    assert "after it" in x3.why and "from the split on" in x3.why
