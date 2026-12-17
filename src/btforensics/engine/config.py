@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 _CHOICES: dict[str, tuple[str, ...]] = {
-    "fill_timing": ("next_open", "same_open", "same_close"),
+    "fill_timing": ("next_open", "same_open", "same_close", "next_close"),
+    "cash_update": ("combined", "sequential"),
     "fill_price": ("reference", "bar_best"),
     "stop_fill": ("gap_aware", "at_stop"),
     "cap_volume": ("trailing20", "same_bar"),
@@ -28,11 +29,16 @@ _CHOICES: dict[str, tuple[str, ...]] = {
 class ExecutionConfig:
     """Execution, sizing, signal and metric conventions. Defaults are the reference."""
 
-    fill_timing: Literal["next_open", "same_open", "same_close"] = "next_open"  # T4, X4
+    # T4 same_open, X4 same_close; next_close is the B1 boundary control (decide at the
+    # previous close, execute at this close: legitimate, must not be flagged)
+    fill_timing: Literal["next_open", "same_open", "same_close", "next_close"] = "next_open"
     fill_price: Literal["reference", "bar_best"] = "reference"  # X2
     slippage_bps: float = 5.0
     slippage_sign_bug: bool = False  # L2
     debit_fees: bool = True  # L1
+    # E1: "sequential" writes cash = cash - notional - fee instead of cash -= notional + fee.
+    # Causal and semantically equal, but not bit-equal: the last float bit may differ.
+    cash_update: Literal["combined", "sequential"] = "combined"
     size_with_costs: bool = True  # L3
     clamp_cash_at_zero: bool = False  # L4 (with size_with_costs=False)
     position_from_ordered_qty: bool = False  # L5

@@ -123,6 +123,10 @@ class _Engine:
             stopped = self._stops(t)
             if timing == "same_close":
                 self._rebalance(t, self._decide(state, t, (t, CLOSE_MIN)), "close", stopped)
+            elif timing == "next_close":
+                if pending is not None:
+                    self._rebalance(t, pending, "close", stopped)
+                pending = self._decide(state, t, (t + 1, CLOSE_MIN))
             elif timing == "next_open":
                 pending = self._decide(state, t, (t + 1, OPEN_MIN))
             self._cash_yield(t)
@@ -272,7 +276,12 @@ class _Engine:
         notional = qty * price
         fees, fee_total = self._fees(t, side, notional)
         debit = fee_total if self.cfg.debit_fees else 0.0
-        if side == 1:
+        if self.cfg.cash_update == "sequential":
+            if side == 1:
+                self.cash = self.cash - notional - debit
+            else:
+                self.cash = self.cash + notional - debit
+        elif side == 1:
             self.cash -= notional + debit
         else:
             self.cash += notional - debit
