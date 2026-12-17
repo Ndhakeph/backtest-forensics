@@ -1,0 +1,70 @@
+"""ExecutionConfig: one frozen switchboard where every catalogue defect is a field.
+
+The defaults are the clean reference engine. Each mutant in the catalogue flips one or
+two fields, never forks the code, so a factorial over defects is a loop over configs. The
+comment on a field names the mutant that flips it.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Literal
+
+_CHOICES: dict[str, tuple[str, ...]] = {
+    "fill_timing": ("next_open", "same_open", "same_close"),
+    "fill_price": ("reference", "bar_best"),
+    "stop_fill": ("gap_aware", "at_stop"),
+    "cap_volume": ("trailing20", "same_bar"),
+    "adjustment": ("forward_causal", "full_sample_back"),
+    "fill_series": ("raw", "adjusted"),
+    "window": ("trailing", "centred"),
+    "zscore": ("expanding", "full_sample"),
+    "rf_from": ("published", "auction_date"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionConfig:
+    """Execution, sizing, signal and metric conventions. Defaults are the reference."""
+
+    fill_timing: Literal["next_open", "same_open", "same_close"] = "next_open"  # T4, X4
+    fill_price: Literal["reference", "bar_best"] = "reference"  # X2
+    slippage_bps: float = 5.0
+    slippage_sign_bug: bool = False  # L2
+    debit_fees: bool = True  # L1
+    size_with_costs: bool = True  # L3
+    clamp_cash_at_zero: bool = False  # L4 (with size_with_costs=False)
+    position_from_ordered_qty: bool = False  # L5
+    stop_fill: Literal["gap_aware", "at_stop"] = "gap_aware"  # X1
+    participation: float = 0.10
+    cap_volume: Literal["trailing20", "same_bar"] = "trailing20"  # X5
+    adjustment: Literal["forward_causal", "full_sample_back"] = "forward_causal"  # T5
+    fill_series: Literal["raw", "adjusted"] = "raw"  # X3
+    window: Literal["trailing", "centred"] = "trailing"  # T2
+    zscore: Literal["expanding", "full_sample"] = "expanding"  # T3
+    signal_shift: int = 0  # T1 uses -1
+    rf_from: Literal["published", "auction_date"] = "published"  # T6
+    ann_factor: float = 252.0  # M1 sets 365.0 on daily bars
+    sharpe_on_excess: bool = True  # M2
+    cash_yield: bool = True  # idle cash earns aux "rf" when present (R3)
+    stop_pct: float | None = None  # C1 arms stops and targets
+    target_pct: float | None = None
+
+    def __post_init__(self) -> None:
+        for name, allowed in _CHOICES.items():
+            if getattr(self, name) not in allowed:
+                raise ValueError(f"{name}={getattr(self, name)!r} not in {allowed}")
+        if not (math.isfinite(self.slippage_bps) and self.slippage_bps >= 0):
+            raise ValueError(f"slippage_bps={self.slippage_bps} must be finite and >= 0")
+        if not (math.isfinite(self.participation) and self.participation > 0):
+            raise ValueError(f"participation={self.participation} must be finite and > 0")
+        if not (math.isfinite(self.ann_factor) and self.ann_factor > 0):
+            raise ValueError(f"ann_factor={self.ann_factor} must be finite and > 0")
+        for name in ("stop_pct", "target_pct"):
+            pct = getattr(self, name)
+            if pct is not None and not (math.isfinite(pct) and 0 < pct < 1):
+                raise ValueError(f"{name}={pct} must be None or in (0, 1)")
+
+
+REFERENCE = ExecutionConfig()

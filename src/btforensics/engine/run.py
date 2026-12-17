@@ -1,0 +1,407 @@
+"""The reference event loop: one function of (strategy, config, costs, cash) per market.
+
+Per bar t, in this order:
+1. corporate actions going ex at t: a split scales held shares (and the stop entry
+   price); a dividend credits shares held at the previous close times the amount;
+2. open fills: orders decided at t-1 (next_open), or decided now (same_open, mutant T4);
+3. stops and targets on positions entered before t, gap-aware unless mutant X1;
+4. close fills when deciding and filling at close[t] (mutant X4); no same-bar re-entry;
+5. the decision at the close, executed at the next open (next_open);
+6. idle cash earns the aux "rf" rate (R3), published value unless mutant T6;
+7. the ledger row, marked at the raw close.
+
+Like ``Strategy.prepare``, the loop is NOT causal by construction; the certifier checks.
+Corrupt data (NaN, zero, inf, negative prices) never raises: a non-finite or non-positive
+price, equity or cap means no order, and NaN propagates to the ledger and metrics.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from typing import Literal
+
+from btforensics.costs import CostModel, FeeLine, IndiaDelivery
+from btforensics.data import CLOSE_MIN, OPEN_MIN, Bars, Instant, Market
+from btforensics.engine.adjust import adjustment_factors
+from btforensics.engine.config import REFERENCE, ExecutionConfig
+from btforensics.engine.record import (
+    Backtest,
+    Decision,
+    Fill,
+    FillRule,
+    LedgerRow,
+    Metrics,
+    RunRecord,
+)
+from btforensics.engine.strategy import Strategy
+
+TRADING_DAYS = 252.0  # true annualisation of the cash yield on business-daily bars
+CAP_WINDOW = 20
+MAX_STEP_DOWN = 3
+STOP_INPUTS = ("open", "high", "low")
+Side = Literal[1, -1]
+
+
+def make_backtest(
+    strategy: Strategy,
+    cfg: ExecutionConfig = REFERENCE,
+    costs: CostModel | None = None,
+    initial_cash: float = 1_000_000.0,
+) -> Backtest:
+    """A ``Market -> RunRecord`` closure; ``costs`` defaults to ``IndiaDelivery()``."""
+    model: CostModel = costs if costs is not None else IndiaDelivery()
+    if not (math.isfinite(initial_cash) and initial_cash > 0):
+        raise ValueError(f"initial_cash={initial_cash} must be finite and positive")
+
+    def backtest(market: Market) -> RunRecord:
+        return _Engine(market, strategy, cfg, model, initial_cash).run()
+
+    return backtest
+
+
+def _floor(x: float) -> int | None:
+    """``floor(x)`` for finite x, else None (so NaN and inf never reach int conversion)."""
+    return math.floor(x) if math.isfinite(x) else None
+
+
+def _div(num: float, den: float) -> float:
+    return num / den if den != 0 else math.nan
+
+
+class _Engine:
+    """Mutable book for one run. Built per call, so runs never share state."""
+
+    def __init__(
+        self,
+        market: Market,
+        strategy: Strategy,
+        cfg: ExecutionConfig,
+        costs: CostModel,
+        initial_cash: float,
+    ) -> None:
+        if len(market) == 0:
+            raise ValueError("cannot run a backtest on an empty market")
+        self.m, self.strategy, self.cfg, self.costs = market, strategy, cfg, costs
+        self.initial_cash = initial_cash
+        self.symbols = market.symbols
+        self.bars: dict[str, Bars] = {s: market.bars_of(s) for s in self.symbols}
+        self.factor = {
+            s: adjustment_factors(
+                self.bars[s], [a for a in market.actions if a.symbol == s], cfg.adjustment
+            )
+            for s in self.symbols
+        }
+        self.rf = _rf_used(market, cfg.rf_from)
+        self.slip = cfg.slippage_bps / 1e4
+        self.cash = initial_cash
+        self.held: dict[str, int] = {}
+        self.entry: dict[str, tuple[int, float]] = {}  # symbol -> (entry bar, entry price)
+        self.prev_equity = initial_cash
+        self.decisions: list[Decision] = []
+        self.fills: list[Fill] = []
+        self.ledger: list[LedgerRow] = []
+        self.dividends: list[tuple[int, str, float]] = []
+        self.interest: list[tuple[int, float]] = []
+
+    # ------------------------------------------------------------ the loop
+
+    def run(self) -> RunRecord:
+        adj_close = {
+            s: tuple(c * f for c, f in zip(self.bars[s].close, self.factor[s], strict=True))
+            for s in self.symbols
+        }
+        state = self.strategy.prepare(adj_close, self.cfg)
+        timing = self.cfg.fill_timing
+        pending: dict[str, float] | None = None
+        for t in range(len(self.m)):
+            self._actions(t)
+            if timing == "next_open" and pending is not None:
+                self._rebalance(t, pending, "open", frozenset())
+            elif timing == "same_open":
+                self._rebalance(t, self._decide(state, t, (t, OPEN_MIN)), "open", frozenset())
+            stopped = self._stops(t)
+            if timing == "same_close":
+                self._rebalance(t, self._decide(state, t, (t, CLOSE_MIN)), "close", stopped)
+            elif timing == "next_open":
+                pending = self._decide(state, t, (t + 1, OPEN_MIN))
+            self._cash_yield(t)
+            self._mark(t)
+        return RunRecord(
+            decisions=tuple(self.decisions),
+            fills=tuple(self.fills),
+            ledger=tuple(self.ledger),
+            metrics=self._metrics(),
+            initial_cash=self.initial_cash,
+            leverage_allowed=False,
+            slippage_bps=self.cfg.slippage_bps,
+            dividends=tuple(self.dividends),
+            interest=tuple(self.interest),
+        )
+
+    def _decide(self, state: object, t: int, exec_time: Instant) -> dict[str, float]:
+        raw = self.strategy.decide(state, t, self.symbols)
+        weights: dict[str, float] = {}
+        for s in self.symbols:
+            w = float(raw.get(s, 0.0))
+            if not (math.isfinite(w) and w >= 0):
+                raise ValueError(f"weight {w} for {s} at bar {t}: long-only, finite")
+            weights[s] = w
+            self.decisions.append(Decision(t, s, w, exec_time))
+        return weights
+
+    def _actions(self, t: int) -> None:
+        for action in self.m.actions:
+            if action.ex_index != t:
+                continue
+            s, held = action.symbol, self.held.get(action.symbol, 0)
+            if action.kind == "split":
+                ratio = action.value
+                scaled = _floor(held * ratio) if ratio > 0 else None
+                if held and scaled is not None:
+                    self.held[s] = scaled
+                    bar, price = self.entry[s]
+                    self.entry[s] = (bar, price / ratio)
+            elif held and (credit := held * action.value) != 0:
+                self.cash += credit
+                self.dividends.append((t, s, credit))
+
+    # ------------------------------------------------------------ orders and fills
+
+    def _rebalance(
+        self, t: int, weights: Mapping[str, float], rule: FillRule, blocked: frozenset[str]
+    ) -> None:
+        """Trade toward target weights at one reference price per symbol; sells first."""
+        sells: list[tuple[str, int, float]] = []
+        buys: list[tuple[str, int, float]] = []
+        for s in self.symbols:
+            ref = self._ref_price(s, t, rule)
+            if ref is None:
+                continue
+            target = _floor(weights[s] * self.prev_equity / ref)
+            if target is None:
+                continue
+            held = self.held.get(s, 0)
+            if target < held:
+                sells.append((s, held - target, ref))
+            elif target > held and s not in blocked:
+                buys.append((s, target - held, ref))
+        exec_time = (t, OPEN_MIN if rule == "open" else CLOSE_MIN)
+        inputs = ("open",) if rule == "open" else ("close",)
+        for s, qty, ref in sells:
+            self._fill(t, s, -1, qty, ref, rule, exec_time, inputs, capped=True)
+        for s, qty, ref in buys:
+            self._fill(t, s, 1, qty, ref, rule, exec_time, inputs, capped=True)
+
+    def _ref_price(self, s: str, t: int, rule: FillRule) -> float | None:
+        bars = self.bars[s]
+        ref = bars.open[t] if rule == "open" else bars.close[t]
+        if self.cfg.fill_series == "adjusted":
+            ref *= self.factor[s][t]
+        return ref if math.isfinite(ref) and ref > 0 else None
+
+    def _price(self, s: str, t: int, side: Side, ref: float, rule: FillRule) -> float:
+        if self.cfg.fill_price == "bar_best" and rule in ("open", "close"):
+            bars = self.bars[s]
+            return bars.low[t] if side == 1 else bars.high[t]
+        if side == 1 or self.cfg.slippage_sign_bug:
+            return ref * (1.0 + self.slip)
+        return ref * (1.0 - self.slip)
+
+    def _cap(self, s: str, t: int) -> int | None:
+        """Participation cap in shares; None means unlimited (an infinite volume)."""
+        volume = self.bars[s].volume
+        if self.cfg.cap_volume == "same_bar":
+            v = volume[t]
+        else:
+            window = volume[max(0, t - CAP_WINDOW) : t]
+            if not window:
+                return 0
+            v = sum(window) / len(window)
+        cap = self.cfg.participation * v
+        if cap == math.inf:
+            return None
+        floored = _floor(cap)
+        return max(floored, 0) if floored is not None else 0
+
+    def _fees(self, t: int, side: Side, notional: float) -> tuple[tuple[FeeLine, ...], float]:
+        fees = self.costs.fees(self.m.dates[t], "buy" if side == 1 else "sell", notional)
+        return fees, float(sum((f.amount for f in fees), start=0))
+
+    def _affordable(self, t: int, qty: int, price: float) -> int:
+        """Largest buy quantity up to ``qty`` whose notional plus fees fits in cash.
+
+        For fees that never fall as notional rises, floor((cash - fees(qty)) / price) always
+        fits; the step-down only guards cost models that break that.
+        """
+        if qty * price + self._fees(t, 1, qty * price)[1] <= self.cash:
+            return qty
+        q = _floor((self.cash - self._fees(t, 1, qty * price)[1]) / price)
+        q = min(q, qty - 1) if q is not None else 0
+        for _ in range(MAX_STEP_DOWN + 1):
+            if q <= 0:
+                return 0
+            if q * price + self._fees(t, 1, q * price)[1] <= self.cash:
+                return q
+            q -= 1
+        return 0
+
+    def _fill(
+        self,
+        t: int,
+        s: str,
+        side: Side,
+        ordered: int,
+        ref: float,
+        rule: FillRule,
+        exec_time: Instant,
+        inputs: tuple[str, ...],
+        capped: bool,
+    ) -> None:
+        price = self._price(s, t, side, ref, rule)
+        if not (math.isfinite(price) and price > 0):
+            return
+        qty = ordered
+        if capped:
+            cap = self._cap(s, t)
+            qty = qty if cap is None else min(qty, cap)
+        if side == 1 and self.cfg.size_with_costs:
+            qty = self._affordable(t, qty, price)
+        if qty <= 0:
+            return
+        notional = qty * price
+        fees, fee_total = self._fees(t, side, notional)
+        debit = fee_total if self.cfg.debit_fees else 0.0
+        if side == 1:
+            self.cash -= notional + debit
+        else:
+            self.cash += notional - debit
+        if self.cfg.clamp_cash_at_zero and self.cash < 0:
+            self.cash = 0.0
+        before = self.held.get(s, 0)
+        after = before + side * (ordered if self.cfg.position_from_ordered_qty else qty)
+        if after > 0:
+            self.held[s] = after
+            if before <= 0:
+                self.entry[s] = (t, price)
+        else:
+            self.held.pop(s, None)
+            self.entry.pop(s, None)
+        self.fills.append(
+            Fill(t, s, side, qty, ref, price, fees, fee_total, rule, exec_time, inputs)
+        )
+
+    # ------------------------------------------------------------ stops and targets
+
+    def _stops(self, t: int) -> frozenset[str]:
+        """Exit whole positions entered before t whose stop or target the bar reached."""
+        stop_pct, target_pct = self.cfg.stop_pct, self.cfg.target_pct
+        if stop_pct is None and target_pct is None:
+            return frozenset()
+        stopped: set[str] = set()
+        for s in self.symbols:
+            held = self.held.get(s, 0)
+            if held <= 0 or self.entry[s][0] >= t:
+                continue
+            entry = self.entry[s][1]
+            stop = entry * (1 - stop_pct) if stop_pct is not None else None
+            target = entry * (1 + target_pct) if target_pct is not None else None
+            hit = self._exit_level(self.bars[s], t, stop, target)
+            if hit is None:
+                continue
+            rule, ref = hit
+            self._fill(t, s, -1, held, ref, rule, (t, OPEN_MIN), STOP_INPUTS, capped=False)
+            stopped.add(s)
+        return frozenset(stopped)
+
+    def _exit_level(
+        self, bars: Bars, t: int, stop: float | None, target: float | None
+    ) -> tuple[FillRule, float] | None:
+        o, h, lo = bars.open[t], bars.high[t], bars.low[t]
+        at_stop = self.cfg.stop_fill == "at_stop"
+        if stop is not None and o <= stop:
+            return ("stop", stop if at_stop else o)
+        if target is not None and o >= target:
+            return ("target", o)
+        if stop is not None and lo <= stop:
+            return ("stop", stop)  # pessimistic: the stop wins when both are touched
+        if target is not None and h >= target:
+            return ("target", target)
+        return None
+
+    # ------------------------------------------------------------ cash yield and ledger
+
+    def _cash_yield(self, t: int) -> None:
+        if self.rf is None or not self.cfg.cash_yield:
+            return
+        credit = self.cash * self.rf[t] / TRADING_DAYS
+        if credit != 0:
+            self.cash += credit
+            self.interest.append((t, credit))
+
+    def _mark(self, t: int) -> None:
+        equity = self.cash
+        for s in self.symbols:
+            if s in self.held:
+                equity += self.held[s] * self.bars[s].close[t]
+        positions = tuple(sorted(self.held.items()))
+        self.ledger.append(LedgerRow(t, self.cash, positions, equity))
+        self.prev_equity = equity
+
+    def _metrics(self) -> Metrics:
+        ann = self.cfg.ann_factor
+        rf = self.rf if self.rf is not None else (0.0,) * len(self.ledger)
+        equity = [row.equity for row in self.ledger]
+        prev = [self.initial_cash, *equity[:-1]]
+        r = [_div(e, p) - 1.0 for e, p in zip(equity, prev, strict=True)]
+        x = (
+            [ri - rfi / ann for ri, rfi in zip(r, rf, strict=True)]
+            if self.cfg.sharpe_on_excess
+            else r
+        )
+        mean = sum(x) / len(x)
+        sd = math.sqrt(sum((xi - mean) * (xi - mean) for xi in x) / len(x))
+        sharpe = mean / sd * math.sqrt(ann) if sd != 0 else 0.0
+        peak, mdd = equity[0], 0.0
+        for e in equity:
+            peak = e if e > peak else peak
+            dd = 1.0 - _div(e, peak) if peak > 0 else math.nan
+            mdd = dd if dd > mdd else mdd
+        growth = equity[-1] / self.initial_cash
+        return Metrics(
+            total_return=growth - 1.0,
+            cagr=_cagr(growth, ann / len(equity)),
+            sharpe=sharpe,
+            max_drawdown=mdd,
+            ann_factor=ann,
+        )
+
+
+def _cagr(growth: float, power: float) -> float:
+    """Annualised growth; a non-positive final equity is a total loss, NaN stays NaN."""
+    if growth > 0:
+        try:
+            return float(growth**power) - 1.0
+        except OverflowError:
+            return math.inf
+    return -1.0 if growth <= 0 else math.nan
+
+
+def _rf_used(market: Market, rf_from: str) -> tuple[float, ...] | None:
+    """The rate applied at the close of each bar, or None when there is no aux "rf".
+
+    ``published``: values[i] for the highest i <= t whose known_at <= (t, close), else 0.
+    ``auction_date``: values[t], even when it is published after the close (mutant T6).
+    """
+    series = next((a for a in market.aux if a.name == "rf"), None)
+    if series is None:
+        return None
+    if rf_from == "auction_date":
+        return series.values
+    out: list[float] = []
+    for t in range(len(market)):
+        now = (t, CLOSE_MIN)
+        out.append(
+            next((series.values[i] for i in range(t, -1, -1) if series.known_at[i] <= now), 0.0)
+        )
+    return tuple(out)
