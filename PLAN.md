@@ -280,3 +280,128 @@ listings of the SSRN pages. The bibliographic details come from Crossref.
 the jump fixture; tiered cost model. I would not cut the same-bar probe, the equivalent
 and blind-spot mutants, the exact-sum assertion or pre-registration, because those are
 the claims.
+
+---
+
+## 12. Amendment 1 (17 Dec 2026): facts that changed, and the re-scoped v1
+
+Facts below were re-checked against primary sources between 16 and 17 Dec 2026. Each
+replaces the 1 Oct statement it names. Where a fact came from a research pass and I
+re-opened the source myself, it is marked (re-checked).
+
+### 12.1 Prior art (supersedes 9.1 and the "not found" line of section 1)
+
+The space filled up between October and December 2026. Credit, by name:
+
+| Work | What it already does | What we add |
+|---|---|---|
+| manifoldbt (github.com/manifoldbt/manifoldbt), test suite from Aug 2026 (re-checked) | Corrupts every bar after K and requires bit-identical equity before K, including a same-bar computed fill level | Field-granular probing keyed to fill time; a mutation-tested probe set |
+| Metrand, "Backtest audit, part 4" (metrand.com, 23 Oct 2026) | Replaces everything after a random moment; exact match of prior decisions and trades; planted engine mistakes; a second simulator; two-way intrabar walk | Cut is within a bar, by field print time; published detection matrix |
+| Rearview (rearview.page/docs/verification) | Cut and perturbation replays, planted leaks, a second engine | As above |
+| Fonseca, arXiv 2607.04958 (Jul 2026) (re-checked) | Defines look-ahead freedom as temporal non-interference; proves it undecidable in general; shows two-run detectors miss 18 of 33 planted leaks | We test non-interference empirically at field granularity, and publish what our probes miss |
+| AITT (Zenodo 10.5281/zenodo.22049284, Aug 2026) | Perturbs the same-day close on toy position functions to catch close-to-open execution | Applied to an engine with fills and a ledger, across all post-fill fields and close fills |
+| backtest-bias-suite (github.com/Yuming-Yang/backtest-bias-suite, Nov 2026) (re-checked) | Reference engine plus 8 one-bug mutants, each caught by its expected trap | Equivalent and declared blind-spot mutants; measured detection rates per probe |
+| Moehle, Boyd and Ang, arXiv 2102.05799 | Exact Shapley over on/off process features | Applied to backtest defects; Harsanyi cross-check |
+| skfolio v1.9.0 (Oct 2026), pypbo, holdout-audit, Lacuna | PSR, DSR and PBO are commodity | We use them; we do not claim them |
+| FillProof (github.com/withinwork/fillproof, Dec 2026), Metrand | Intrabar best/worst bounds | Gap-aware endpoints |
+
+The README states the narrowed claim: the field-granular, fill-time-keyed probe on a full
+engine; a probe set whose detection power is measured against a mutant catalogue that
+includes equivalent and blind-spot mutants; and attribution over three or more defects
+with interactions. Each is "not found in our search", never "does not exist".
+
+### 12.2 Data (supersedes the "Raw prices" bullet of section 7)
+
+yfinance's own documentation (ranaroussi.github.io/yfinance/advanced/price_adjustment.html,
+read 17 Dec 2026) states that `auto_adjust=False` returns OHLC already split-adjusted by
+Yahoo, with dividends only in `Adj Close` (re-checked). The fetch therefore reconstructs
+raw OHLC by multiplying back the cumulative split factor after each date, using the
+split table. A loader check requires the reconstructed series to jump at each known split
+and the vendor series not to. yfinance's current release is 1.8.0; the pin stays 1.7.0
+because the adjustment defaults are identical.
+
+### 12.3 Cost schedule (supersedes section 6 rows)
+
+| Component | Correction |
+|---|---|
+| SEBI turnover fee | Not constant. Rs 10/crore; Rs 20 from 23 May 2014; Rs 15 from 1 Apr 2017; Rs 10 from 1 Apr 2019; halved to Rs 5 from 1 Jun 2020 to 31 Mar 2021 (SEBI/LAD-NRO/GN/2020/011, PR 24/2020) (re-checked); Rs 10 since |
+| IPFT | Rs 10/crore from 1 Apr 2023 (NSE/FA/56129) (re-checked), back to Rs 0.01 from 1 Mar 2026 (NSE/FA/73061) |
+| Exchange charge | Slab tables from 1 Oct 2009, 1 Jan 2021 (NSE/FA/46730), 1 Apr 2023 (NSE/FA/56129) and 1 Apr 2024 (NSE/FA/61137); Rs 297/crore from 1 Oct 2024 (NSE/FA/64232); Rs 306.99 plus Rs 0.01 IPFT from 1 Mar 2026. The top slab is the default |
+| GST base | Brokerage plus exchange charges from 1 Jul 2017; SEBI fee added from 18 Jul 2022 (NSE/FATAX/52993). Service tax before July 2017 (10.3% to 15% by date) |
+| Stamp duty | Before 1 Jul 2020, both sides (Maharashtra 0.01% each, used as the documented approximation); from 1 Jul 2020, 0.015% buyer only |
+| STT | 0.125% to 30 Jun 2012, 0.1% since; unchanged by Finance Act 2026 (NSE/FATAX/73524); on the day's VWAP value, rounded to the rupee |
+
+Three contract notes hand-worked to the paisa (2019, 2025, 2026 dates) become the cost
+tests.
+
+### 12.4 Regulatory context (new; README opening only, never a compliance claim)
+
+- SEBI circular SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013 (4 Feb 2025), "Safer
+  participation of retail investors in algorithmic trading". It applies to all brokers
+  from 1 Apr 2026 after the glide path in SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/132
+  (30 Sep 2025). Under it, each algo needs exchange approval, and black-box providers
+  register as Research Analysts and keep a research report per algo. None of the
+  documents read specifies a backtest requirement.
+- SEBI CIR/2025/51 (4 Apr 2025) set up the Past Risk and Return Verification Agency.
+  It is run by CARE Ratings with NSE as data centre, and regular service began 4 May
+  2026. It verifies live track records only, so backtests sit outside it.
+- This tool satisfies no regulation and the README says so.
+
+### 12.5 Method changes from independent methodology review
+
+1. **One rule replaces the probe list.** Nothing that prints at or after a decision's
+   execution time may change that decision. Nothing outside a fill rule's declared
+   inputs may change the fill.
+   - Every datum carries a print time; every decision carries an execution time.
+   - Future-bar corruption, the same-bar probe, close fills, auxiliary series and
+     corporate actions are all instances of this rule.
+   - It closes the hole the review found: a decision on close[t] filled at close[t]
+     passed both future corruption and an open-only same-bar probe. That case is now
+     mutant X4.
+2. **Calibrated claim.** The output reads "no decision-level dependence on later-printing
+   data detected under these probes, at this measured power". `btf certify` certifies
+   scope and power, never causality.
+3. **Exceptions are NO-EVIDENCE.** A run that raises under perturbation but not at
+   baseline counts as NO-EVIDENCE. Perturbations keep bars valid.
+4. **Detection bound.** Cut points are sampled iid uniform with R pre-registered. The
+   1-(1-p)^R statement uses a Clopper-Pearson lower bound on p, and is stated only for
+   that sampling.
+5. **E1 is relabelled.** It is "causal, numerically different", not bit-equivalent.
+6. **Attribution cross-check.** Shapley is computed twice: by permutation enumeration
+   and as the equal split of Harsanyi dividends. The two must agree to 1e-9. The
+   exact-sum identity stays, described as an identity. Pairwise interactions are
+   reported. The values are an allocation over the declared defect set, not causal
+   effects.
+7. **DSR and PBO sensitivity.** DSR is reported at the declared N = 15 and over an
+   effective N (participation ratio, equicorrelation), with V x {0.5, 1, 2}. PBO is
+   computed with S = 10 pre-registered and S in {8, 12, 16} as sensitivity.
+8. **Gap-aware intrabar.** Intrabar endpoints are gap-aware, for a single position with
+   no same-bar re-entry, which the engine enforces.
+9. **Participation cap.** Partial fills cap participation at 10% of trailing 20-day
+   volume; using same-day volume would be a same-bar leak (mutant X5).
+
+### 12.6 Catalogue changes (section 3)
+
+Added:
+- X4: decide on close[t], fill at close[t]. Expected FAIL via the fill-time rule.
+- X5: participation cap on volume[t]. Expected FAIL via the fill-time rule.
+- T7: the strategy closes over a data frame captured outside `Market`. Expected to
+  survive as a declared blind spot, because black-box probing cannot perturb what it
+  does not inject.
+
+Relabelled: E1 (see 12.5). The probe IDs P1 to P3-aux collapse into the one rule, reported
+per data class (future bars, same-bar fields, auxiliary, corporate actions). Truncation
+stays separate, because only it sees end-of-sample-length effects.
+
+### 12.7 Scope and order for v1 (ship by 27 Dec 2026)
+
+- **Headline.** The detection matrix and its ablation: what future-only probes catch,
+  what the fill-time rule adds, and what survives everything.
+- **Supporting sections.** Indian costs as a reconciliation fixture; statistics as one
+  report section.
+- **Cut, in the pre-approved order:** Ledoit-Wolf, MinBTL. Adapters were already out.
+- **Deferred to Limitations:** a correlated Monte Carlo null, HAC intervals on factorial
+  contrasts, auctions, circuit bands, T+1 mechanics, survivorship.
+- **Stretch, first to cut:** a clock-aware read-trap view and a two-oracle detection
+  frontier.
+- **Gates unchanged:** G2 core, G3 analytics, G4 case study with pre-registration first.
