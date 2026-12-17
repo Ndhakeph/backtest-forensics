@@ -152,6 +152,28 @@ def test_gap_through_stop_fills_at_open() -> None:
     assert dict(rec.ledger[b].positions).get(sym, 0) == 0
 
 
+def test_gap_stop_exits_before_any_buy_of_that_symbol() -> None:
+    """A stop resting through a gap fills at the open before new orders: no top-up first."""
+    b, sym = stops_gap()
+    rec = make_backtest(ZMeanReversion(), STOPS_CONFIG)(fixture_stops())
+    at_gap = [(f.rule, f.side) for f in rec.fills if f.bar == b and f.symbol == sym]
+    assert at_gap == [("stop", -1)]
+
+
+def test_gap_stop_blocks_reentry_at_the_same_open_only() -> None:
+    rec = _run(_stop_market(100.5, 85.0, open10=90.0), always(AAA=0.5), stop_pct=0.03)
+    assert [(f.rule, f.side) for f in rec.fills if f.bar == 10] == [("stop", -1)]
+    assert [(f.rule, f.side) for f in rec.fills if f.bar == 11] == [("open", 1)]
+
+
+def test_intrabar_stop_still_follows_the_open_rebalance() -> None:
+    """Without a gap the open trades first; the stop prints later in the day."""
+    weights = Fixed(lambda t: {"AAA": 0.5} if t < 9 else {"AAA": 0.25})
+    rec = _run(_stop_market(100.5, 90.0), weights, stop_pct=0.03)
+    on10 = [(f.rule, f.side) for f in rec.fills if f.bar == 10]
+    assert on10 == [("open", -1), ("stop", -1)]
+
+
 def test_at_stop_fills_outside_the_bar_on_a_gap() -> None:
     b, sym = stops_gap()
     m = fixture_stops()

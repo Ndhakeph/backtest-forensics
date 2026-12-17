@@ -3,12 +3,17 @@
 Per bar t, in this order:
 1. corporate actions going ex at t: a split scales held shares (and the stop entry
    price); a dividend credits shares held at the previous close times the amount;
-2. open fills: orders decided at t-1 (next_open), or decided now (same_open, mutant T4);
-3. stops and targets on positions entered before t, gap-aware unless mutant X1;
-4. close fills when deciding and filling at close[t] (mutant X4); no same-bar re-entry;
-5. the decision at the close, executed at the next open (next_open);
-6. idle cash earns the aux "rf" rate (R3), published value unless mutant T6;
-7. the ledger row, marked at the raw close.
+2. gap exits: a position entered before t whose stop or target the open itself crossed
+   exits at the open (at the stop under mutant X1), before any new order, reading open[t]
+   only;
+3. open fills: orders decided at t-1 (next_open), or decided now (same_open, mutant T4);
+   a symbol that gapped out at this open is not bought back at it;
+4. intrabar exits: stops and targets touched inside [low, high] on positions entered
+   before t, after the open trades, since the touch prints later in the day;
+5. close fills when deciding and filling at close[t] (mutant X4); no same-bar re-entry;
+6. the decision at the close, executed at the next open (next_open);
+7. idle cash earns the aux "rf" rate (R3), published value unless mutant T6;
+8. the ledger row, marked at the raw close.
 
 Like ``Strategy.prepare``, the loop is NOT causal by construction; the certifier checks.
 Corrupt data (NaN, zero, inf, negative prices) never raises: a non-finite or non-positive
@@ -116,11 +121,12 @@ class _Engine:
         pending: dict[str, float] | None = None
         for t in range(len(self.m)):
             self._actions(t)
+            gapped = self._stops(t, at_open=True)
             if timing == "next_open" and pending is not None:
-                self._rebalance(t, pending, "open", frozenset())
+                self._rebalance(t, pending, "open", gapped)
             elif timing == "same_open":
-                self._rebalance(t, self._decide(state, t, (t, OPEN_MIN)), "open", frozenset())
-            stopped = self._stops(t)
+                self._rebalance(t, self._decide(state, t, (t, OPEN_MIN)), "open", gapped)
+            stopped = gapped | self._stops(t, at_open=False)
             if timing == "same_close":
                 self._rebalance(t, self._decide(state, t, (t, CLOSE_MIN)), "close", stopped)
             elif timing == "next_close":
@@ -302,8 +308,12 @@ class _Engine:
 
     # ------------------------------------------------------------ stops and targets
 
-    def _stops(self, t: int) -> frozenset[str]:
-        """Exit whole positions entered before t whose stop or target the bar reached."""
+    def _stops(self, t: int, *, at_open: bool) -> frozenset[str]:
+        """Exit whole positions entered before t whose stop or target the bar reached.
+
+        ``at_open`` takes only exits the open itself triggers (a gap through a level);
+        otherwise only exits touched inside the bar. Both are stamped at the open.
+        """
         stop_pct, target_pct = self.cfg.stop_pct, self.cfg.target_pct
         if stop_pct is None and target_pct is None:
             return frozenset()
@@ -315,7 +325,12 @@ class _Engine:
             entry = self.entry[s][1]
             stop = entry * (1 - stop_pct) if stop_pct is not None else None
             target = entry * (1 + target_pct) if target_pct is not None else None
-            hit = self._exit_level(self.bars[s], t, stop, target)
+            bars = self.bars[s]
+            hit = (
+                self._gap_exit(bars.open[t], stop, target)
+                if at_open
+                else self._touch(bars.high[t], bars.low[t], stop, target)
+            )
             if hit is None:
                 continue
             rule, ref = hit
@@ -323,15 +338,20 @@ class _Engine:
             stopped.add(s)
         return frozenset(stopped)
 
-    def _exit_level(
-        self, bars: Bars, t: int, stop: float | None, target: float | None
+    def _gap_exit(
+        self, o: float, stop: float | None, target: float | None
     ) -> tuple[FillRule, float] | None:
-        o, h, lo = bars.open[t], bars.high[t], bars.low[t]
-        at_stop = self.cfg.stop_fill == "at_stop"
+        """An open through the stop (or target) exits at that open; reads the open only."""
         if stop is not None and o <= stop:
-            return ("stop", stop if at_stop else o)
+            return ("stop", stop if self.cfg.stop_fill == "at_stop" else o)
         if target is not None and o >= target:
             return ("target", o)
+        return None
+
+    def _touch(
+        self, h: float, lo: float, stop: float | None, target: float | None
+    ) -> tuple[FillRule, float] | None:
+        """A level inside [low, high] after an open between the levels exits at the level."""
         stop_hit = stop is not None and lo <= stop
         target_hit = target is not None and h >= target
         if stop_hit and target_hit and self.cfg.intrabar == "target_first":
