@@ -152,6 +152,12 @@ def _detection(row: Row) -> str:
     return ", ".join(parts) if parts else "-"
 
 
+def _errors(row: Row) -> str:
+    """Probes with samples that raised (no evidence either way), so a PASS cannot hide them."""
+    parts = [f"{p.probe} {p.errors}" for p in row.certificate.results if p.errors]
+    return ", ".join(parts) if parts else "-"
+
+
 def render(rows: Sequence[Row], s: Summary) -> str:
     """Markdown: the headline block, the detection matrix, and the survivors explained."""
     ci = f"{s.ci[0]:.2f} to {s.ci[1]:.2f}" if s.ci is not None else "n/a"
@@ -182,14 +188,14 @@ def render(rows: Sequence[Row], s: Summary) -> str:
     ]
     lines += [
         "",
-        "| id | class | expected | actual | failing probes | detection | match |",
-        "|---|---|---|---|---|---|---|",
+        "| id | class | expected | actual | failing probes | detection | errors | match |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for x in rows:
         failing = ", ".join(sorted(x.failing)) or "-"
         lines.append(
             f"| {x.mutant.id} | {x.mutant.cls} | {x.mutant.expected} | {x.actual} | {failing} "
-            f"| {_detection(x)} | {'yes' if x.matches else 'NO'} |"
+            f"| {_detection(x)} | {_errors(x)} | {'yes' if x.matches else 'NO'} |"
         )
     if s.mismatches:
         lines += ["", f"Mismatches: {', '.join(s.mismatches)}"]

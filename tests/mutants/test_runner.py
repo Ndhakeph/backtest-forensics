@@ -99,7 +99,9 @@ def test_render_headline_lines_present() -> None:
         "M-recompute | 11/18 | 9 | 9/18 |",
     ):
         assert line in lines, line
-    assert "| id | class | expected | actual | failing probes | detection | match |" in lines
+    assert (
+        "| id | class | expected | actual | failing probes | detection | errors | match |" in lines
+    )
     assert "## Survivors, explained" in lines
     assert "F-samebar 3/8" in text
     assert "Mismatches" not in text
@@ -165,3 +167,20 @@ def test_each_catalogue_row_matches(mid: str) -> None:
         f"{p.probe}={p.verdict} {p.detected}/{p.live}" for p in row.certificate.results
     )
     assert row.matches, f"{mid}: actual {row.actual}, failing {sorted(row.failing)}; {shown}"
+
+
+def test_render_shows_errors_per_probe_when_any_sample_raised() -> None:
+    """A probe can PASS while some samples raised; the table must not hide that."""
+    results = (
+        ProbeResult("F-future", 32, 29, 0, 3, "PASS", None, "", None),
+        ProbeResult("F-truncate", 32, 32, 0, 0, "PASS", None, "", None),
+        ProbeResult("F-samebar", 32, 30, 0, 2, "PASS", None, "", None),
+    )
+    row = Row(BY_ID["C0a"], Certificate(results, "PASS", 0, 32), "PASS", frozenset(), True)
+    clean = _row("C0b", "PASS")
+    lines = render([row, clean], summary([row, clean])).splitlines()
+    assert (
+        "| id | class | expected | actual | failing probes | detection | errors | match |" in lines
+    )
+    assert "| C0a | control | PASS | PASS | - | - | F-future 3, F-samebar 2 | yes |" in lines
+    assert "| C0b | control | PASS | PASS | - | - | - | yes |" in lines
