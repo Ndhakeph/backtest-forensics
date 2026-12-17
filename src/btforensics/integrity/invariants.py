@@ -167,19 +167,34 @@ def _adverse(rec: RunRecord) -> ProbeResult:
 def _declared(rec: RunRecord) -> ProbeResult:
     detail = ""
     bad: list[int] = []
+    held_at_close = {row.bar: dict(row.positions) for row in rec.ledger}
     for f in rec.fills:
         entry = FILL_RULES.get(f.rule)
-        if entry is not None and (f.exec_time, frozenset(f.inputs)) == (
+        matches = entry is not None and (f.exec_time, frozenset(f.inputs)) == (
             (f.bar, entry[0]),
             entry[1],
-        ):
+        )
+        # A stop or target is a full exit, so the stop's intrabar exemption cannot be
+        # claimed by a buy or a partial sell relabelled as one.
+        is_exit = f.rule not in ("stop", "target") or (
+            f.side == -1 and held_at_close.get(f.bar, {}).get(f.symbol, 0) == 0
+        )
+        if matches and is_exit:
             continue
         if not bad:
-            allowed = "no such rule" if entry is None else f"{entry[0]} reading {sorted(entry[1])}"
-            detail = (
-                f"{f.symbol} bar {f.bar} {f.rule} declares {f.exec_time} reading "
-                f"{sorted(f.inputs)}; the table allows {allowed}"
-            )
+            if not matches:
+                allowed = (
+                    "no such rule" if entry is None else f"{entry[0]} reading {sorted(entry[1])}"
+                )
+                detail = (
+                    f"{f.symbol} bar {f.bar} {f.rule} declares {f.exec_time} reading "
+                    f"{sorted(f.inputs)}; the table allows {allowed}"
+                )
+            else:
+                detail = (
+                    f"{f.symbol} bar {f.bar} {f.rule} is not a full exit "
+                    f"(side {f.side}, position after the bar is not zero)"
+                )
         bad.append(f.bar)
     return _summary("D-declared", len(rec.fills), bad, detail)
 
