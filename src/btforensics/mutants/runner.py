@@ -1,16 +1,16 @@
 """Run the catalogue through the certifier, score it, and render the detection matrix.
 
-The score is a waterfall over the planted defects that were caught, so the three tiers
-add up to the total:
+The score is an ablation over three probe families, so no family is credited with a row
+just because it was counted first:
 
-1. future-only: the failing set meets {F-future, F-truncate}, the conventional suffix
-   check that existing tools ship;
-2. added by the fill-time rule: not in tier 1, and the failing set meets {F-samebar,
-   F-aux, F-actions};
-3. added by ledger and metric invariants: every other caught row (only L and M fail).
+- future-only: F-future and F-truncate, the conventional suffix check existing tools ship;
+- fill-time: F-samebar, F-aux and F-actions, the rule that nothing printing at or after an
+  execution instant may move what executes there;
+- invariants: the ledger, metric and declaration checks.
 
-A row such as X2 (F-samebar and L6-adverse) or T6 (F-aux and M-recompute) is counted in
-tier 2, the first tier that catches it.
+For each family: the planted defects it catches at all, those only it catches, and those
+still caught by the other two when it is removed. A row such as X2 (F-samebar and
+L6-adverse) counts as caught for both of its families and unique to neither.
 """
 
 from __future__ import annotations
@@ -19,14 +19,17 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from btforensics.integrity import Certificate, certify, clopper_pearson
+from btforensics.integrity import INVARIANTS, Certificate, certify, clopper_pearson
 from btforensics.mutants import catalogue
 from btforensics.mutants.catalogue import Mutant
 
 Actual = Literal["PASS", "FAIL", "NO-EVIDENCE"]
-FUTURE_ONLY = frozenset({"F-future", "F-truncate"})
-FILL_TIME = frozenset({"F-samebar", "F-aux", "F-actions"})
-CONTROL_CLASSES = ("equivalent", "boundary", "control")
+FAMILIES: tuple[tuple[str, frozenset[str]], ...] = (
+    ("future-only", frozenset({"F-future", "F-truncate"})),
+    ("fill-time", frozenset({"F-samebar", "F-aux", "F-actions"})),
+    ("invariants", frozenset(INVARIANTS)),
+)
+CONTROL_CLASSES = ("boundary", "control")  # must pass; with "equivalent", the false alarms
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,17 +44,27 @@ class Row:
 
 
 @dataclass(frozen=True, slots=True)
+class Ablation:
+    """One family's share of the caught planted rows; ids in catalogue order."""
+
+    family: str
+    probes: tuple[str, ...]
+    catches: tuple[str, ...]  # its failing probes include one of the family's
+    unique: tuple[str, ...]  # caught by this family and by no other
+    without: tuple[str, ...]  # still caught when this family's verdicts are ignored
+
+
+@dataclass(frozen=True, slots=True)
 class Summary:
-    """Counts behind the headline. Tiers hold ids of caught planted rows, in catalogue order."""
+    """Counts behind the headline."""
 
     planted: int
     caught: int
-    ci: tuple[float, float] | None  # Clopper-Pearson 95% on caught / planted
+    ci: tuple[float, float] | None  # Clopper-Pearson 95% on caught / planted, this catalogue
+    ablation: tuple[Ablation, ...]
     survivors_by_design: tuple[tuple[str, str], ...]  # (id, why) of blind spots that passed
-    controls_false_positive: tuple[int, int]  # (FAIL count, controls run)
-    future_only_caught: tuple[str, ...]
-    samebar_only_caught: tuple[str, ...]
-    ledger_metric_caught: tuple[str, ...]
+    controls_flagged: tuple[int, int]  # (FAIL count, controls and boundary rows run)
+    false_alarms: tuple[int, int]  # (FAIL count, controls plus equivalent rows run)
     mismatches: tuple[str, ...]
 
 
@@ -87,26 +100,44 @@ def run_catalogue(
     return tuple(rows)
 
 
+def _ablation(caught: Sequence[Row]) -> tuple[Ablation, ...]:
+    out = []
+    for name, family in FAMILIES:
+        others = frozenset().union(*(f for n, f in FAMILIES if n != name))
+        out.append(
+            Ablation(
+                family=name,
+                probes=tuple(sorted(family)),
+                catches=tuple(x.mutant.id for x in caught if x.failing & family),
+                unique=tuple(
+                    x.mutant.id for x in caught if x.failing & family and not x.failing & others
+                ),
+                without=tuple(x.mutant.id for x in caught if x.failing - family),
+            )
+        )
+    return tuple(out)
+
+
+def _flagged(rows: Sequence[Row], classes: Collection[str]) -> tuple[int, int]:
+    picked = [x for x in rows if x.mutant.cls in classes]
+    return (sum(x.actual == "FAIL" for x in picked), len(picked))
+
+
 def summary(rows: Sequence[Row]) -> Summary:
     planted = [x for x in rows if x.mutant.expected == "FAIL"]
     caught = [x for x in planted if x.actual == "FAIL"]
-    future = tuple(x.mutant.id for x in caught if x.failing & FUTURE_ONLY)
-    fill = tuple(x.mutant.id for x in caught if x.mutant.id not in future and x.failing & FILL_TIME)
-    rest = tuple(x.mutant.id for x in caught if x.mutant.id not in future + fill)
-    controls = [x for x in rows if x.mutant.cls in CONTROL_CLASSES]
     return Summary(
         planted=len(planted),
         caught=len(caught),
         ci=clopper_pearson(len(caught), len(planted)) if planted else None,
+        ablation=_ablation(caught),
         survivors_by_design=tuple(
             (x.mutant.id, x.mutant.why)
             for x in rows
             if x.mutant.cls == "blind-spot" and x.actual == "PASS"
         ),
-        controls_false_positive=(sum(x.actual == "FAIL" for x in controls), len(controls)),
-        future_only_caught=future,
-        samebar_only_caught=fill,
-        ledger_metric_caught=rest,
+        controls_flagged=_flagged(rows, CONTROL_CLASSES),
+        false_alarms=_flagged(rows, (*CONTROL_CLASSES, "equivalent")),
         mismatches=tuple(x.mutant.id for x in rows if not x.matches),
     )
 
@@ -125,16 +156,31 @@ def render(rows: Sequence[Row], s: Summary) -> str:
     """Markdown: the headline block, the detection matrix, and the survivors explained."""
     ci = f"{s.ci[0]:.2f} to {s.ci[1]:.2f}" if s.ci is not None else "n/a"
     survivors = ", ".join(i for i, _ in s.survivors_by_design) or "none"
-    flagged, n_controls = s.controls_false_positive
+    by = {a.family: a for a in s.ablation}
+    flagged, n_controls = s.controls_flagged
+    alarms, n_alarm = s.false_alarms
     lines = [
-        f"Planted defects caught: {s.caught}/{s.planted} (95% CI {ci})",
-        "Future-only probes (truncation and future corruption, the common open-source check)"
-        f" catch: {len(s.future_only_caught)}/{s.planted}",
-        "Added by the fill-time rule (same-bar, auxiliary, corporate actions): "
-        f"{len(s.samebar_only_caught)}",
-        f"Added by ledger and metric invariants: {len(s.ledger_metric_caught)}",
+        f"Planted defects caught: {s.caught}/{s.planted}, 95% CI {ci} (hand-built catalogue; "
+        f"the interval is over these {s.planted}, not over defects in general)",
+        "Future-only probes (the common open-source check) catch: "
+        f"{len(by['future-only'].catches)}/{s.planted}",
+        f"Caught only by the fill-time rule: {', '.join(by['fill-time'].unique) or 'none'}",
+        "Caught only by ledger and metric invariants: "
+        f"{', '.join(by['invariants'].unique) or 'none'}",
         f"Survivors by design: {survivors}",
         f"Controls flagged: {flagged}/{n_controls}",
+        f"Two-way score: {s.caught}/{s.planted} planted defects detected; {alarms}/{n_alarm} "
+        "false alarms among controls and equivalents",
+        "",
+        "| family | probes | catches | only it catches | still caught without it |",
+        "|---|---|---|---|---|",
+    ]
+    lines += [
+        f"| {a.family} | {', '.join(a.probes)} | {len(a.catches)}/{s.planted} | {len(a.unique)} "
+        f"| {len(a.without)}/{s.planted} |"
+        for a in s.ablation
+    ]
+    lines += [
         "",
         "| id | class | expected | actual | failing probes | detection | match |",
         "|---|---|---|---|---|---|---|",

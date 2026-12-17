@@ -25,6 +25,9 @@ def test_cli_mutants_only_flag(capsys: pytest.CaptureFixture[str], tmp_path: Pat
     assert data["rows"][0]["failing"] == ["F-samebar"]
     assert data["summary"]["planted"] == 1 and data["summary"]["mismatches"] == []
     assert data["r"] == 8 and data["seed"] == 0
+    fill_time = data["summary"]["ablation"][1]
+    assert fill_time["family"] == "fill-time" and fill_time["unique"] == ["T4"]
+    assert data["summary"]["false_alarms"] == [0, 1]
 
 
 def test_runner_mismatch_exits_one(

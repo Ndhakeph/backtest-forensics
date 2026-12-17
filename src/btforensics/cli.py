@@ -55,11 +55,19 @@ def _payload(rows: Sequence[Row], s: Summary, r: int, seed: int) -> dict[str, ob
             "planted": s.planted,
             "caught": s.caught,
             "ci": list(s.ci) if s.ci is not None else None,
-            "future_only_caught": list(s.future_only_caught),
-            "fill_time_added": list(s.samebar_only_caught),
-            "ledger_metric_added": list(s.ledger_metric_caught),
+            "ablation": [
+                {
+                    "family": a.family,
+                    "probes": list(a.probes),
+                    "catches": list(a.catches),
+                    "unique": list(a.unique),
+                    "still_caught_without": list(a.without),
+                }
+                for a in s.ablation
+            ],
             "survivors_by_design": [i for i, _ in s.survivors_by_design],
-            "controls_flagged": list(s.controls_false_positive),
+            "controls_flagged": list(s.controls_flagged),
+            "false_alarms": list(s.false_alarms),
             "mismatches": list(s.mismatches),
         },
     }

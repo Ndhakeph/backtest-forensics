@@ -1,4 +1,4 @@
-"""The runner: matching rules, the waterfall summary, and the rendered report."""
+"""The runner: matching rules, the ablation summary, and the rendered report."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ import dataclasses
 
 import pytest
 
-from btforensics.integrity import Certificate, ProbeResult
+from btforensics.integrity import INVARIANTS, PROBES, Certificate, ProbeResult
 from btforensics.mutants import catalogue
 from btforensics.mutants.catalogue import CATALOGUE, Mutant
-from btforensics.mutants.runner import Row, render, run_catalogue, summary
+from btforensics.mutants.runner import FAMILIES, Row, render, run_catalogue, summary
 
 BY_ID = {m.id: m for m in CATALOGUE}
 
@@ -43,28 +43,39 @@ def _expected_rows() -> list[Row]:
     return rows
 
 
-def test_waterfall_partitions_the_caught_rows() -> None:
+def test_families_partition_every_probe_and_invariant() -> None:
+    names = [n for _, family in FAMILIES for n in family]
+    assert sorted(names) == sorted((*PROBES, *INVARIANTS))
+    assert [f for f, _ in FAMILIES] == ["future-only", "fill-time", "invariants"]
+
+
+def test_ablation_counts_catches_unique_catches_and_survival_without_each_family() -> None:
     s = summary(_expected_rows())
     assert s.planted == 18 and s.caught == 18
-    assert set(s.future_only_caught) == {"T1", "T2", "T3", "T5"}
-    assert set(s.samebar_only_caught) == {"T4", "X4", "X5", "X2", "T6"}
-    assert set(s.ledger_metric_caught) == {
-        "L1",
-        "L2",
-        "L3",
-        "L4",
-        "L5",
-        "X1",
-        "X3",
-        "M1",
-        "M2",
-    }
-    tiers = len(s.future_only_caught) + len(s.samebar_only_caught) + len(s.ledger_metric_caught)
-    assert tiers == s.caught
+    by = {a.family: a for a in s.ablation}
+    assert by["future-only"].catches == ("T1", "T2", "T3", "T5")
+    assert by["future-only"].unique == ()
+    assert len(by["future-only"].without) == 18
+    assert set(by["fill-time"].catches) == {"T1", "T2", "T3", "T4", "X4", "T5", "T6", "X2", "X5"}
+    assert by["fill-time"].unique == ("T4", "X4", "X5")
+    assert len(by["fill-time"].without) == 15
+    assert by["invariants"].unique == ("L1", "L2", "L3", "L4", "L5", "X1", "X3", "M1", "M2")
+    assert set(by["invariants"].catches) == {*by["invariants"].unique, "T6", "X2"}
+    assert len(by["invariants"].without) == 9
     assert s.ci is not None and s.ci[1] == 1.0
     assert [i for i, _ in s.survivors_by_design] == ["T7", "K1"]
-    assert s.controls_false_positive == (0, 7)
+    assert s.controls_flagged == (0, 6)
+    assert s.false_alarms == (0, 7)
     assert s.mismatches == ()
+
+
+def test_ablation_does_not_depend_on_family_order() -> None:
+    """A row caught by two families counts for both; nothing is credited to the first."""
+    rows = [_row("X2", "FAIL", {"F-samebar": (3, 8), "L6-adverse": (3, 8)})]
+    by = {a.family: a for a in summary(rows).ablation}
+    assert by["fill-time"].catches == by["invariants"].catches == ("X2",)
+    assert by["fill-time"].unique == by["invariants"].unique == ()
+    assert by["fill-time"].without == by["invariants"].without == ("X2",)
 
 
 def test_render_headline_lines_present() -> None:
@@ -72,13 +83,20 @@ def test_render_headline_lines_present() -> None:
     text = render(rows, summary(rows))
     lines = text.splitlines()
     for line in (
-        "Planted defects caught: 18/18 (95% CI 0.81 to 1.00)",
-        "Future-only probes (truncation and future corruption, the common open-source check)"
-        " catch: 4/18",
-        "Added by the fill-time rule (same-bar, auxiliary, corporate actions): 5",
-        "Added by ledger and metric invariants: 9",
+        "Planted defects caught: 18/18, 95% CI 0.81 to 1.00 (hand-built catalogue; the interval"
+        " is over these 18, not over defects in general)",
+        "Future-only probes (the common open-source check) catch: 4/18",
+        "Caught only by the fill-time rule: T4, X4, X5",
+        "Caught only by ledger and metric invariants: L1, L2, L3, L4, L5, X1, X3, M1, M2",
         "Survivors by design: T7, K1",
-        "Controls flagged: 0/7",
+        "Controls flagged: 0/6",
+        "Two-way score: 18/18 planted defects detected; 0/7 false alarms among controls and"
+        " equivalents",
+        "| family | probes | catches | only it catches | still caught without it |",
+        "| future-only | F-future, F-truncate | 4/18 | 0 | 18/18 |",
+        "| fill-time | F-actions, F-aux, F-samebar | 9/18 | 3 | 15/18 |",
+        "| invariants | D-declared, L1-cash, L3-solvency, L4-range, L5-position, L6-adverse, "
+        "M-recompute | 11/18 | 9 | 9/18 |",
     ):
         assert line in lines, line
     assert "| id | class | expected | actual | failing probes | detection | match |" in lines
@@ -92,10 +110,11 @@ def test_a_caught_blind_spot_is_a_mismatch_not_a_survivor() -> None:
     rows = [_row("T7", "FAIL", {"F-future": (1, 8)}), _row("K1", "PASS"), _row("C0a", "FAIL")]
     s = summary(rows)
     assert [i for i, _ in s.survivors_by_design] == ["K1"]
-    assert s.controls_false_positive == (1, 1)
+    assert s.controls_flagged == (1, 1)
     assert set(s.mismatches) == {"T7", "C0a"}
     text = render(rows, s)
     assert "Survivors by design: K1" in text.splitlines()
+    assert s.false_alarms == (1, 1)
     assert "Mismatches: T7, C0a" in text.splitlines()
     explained = text.split("## Survivors, explained")[1]
     assert "- K1 " in explained and "T7" not in explained
@@ -105,7 +124,12 @@ def test_no_planted_rows_renders_without_an_interval() -> None:
     rows = [_row("C0a", "PASS")]
     s = summary(rows)
     assert s.planted == 0 and s.ci is None
-    assert "Planted defects caught: 0/0 (95% CI n/a)" in render(rows, s).splitlines()
+    text = render(rows, s)
+    assert (
+        "Planted defects caught: 0/0, 95% CI n/a (hand-built catalogue; the interval is over"
+        in text
+    )
+    assert "Caught only by the fill-time rule: none" in text.splitlines()
 
 
 def test_wrong_probe_set_is_a_mismatch() -> None:
