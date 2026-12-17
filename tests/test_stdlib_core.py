@@ -1,7 +1,8 @@
-"""The certified core imports nothing outside the standard library.
+"""The certified core does not import numpy, pandas, matplotlib or scipy.
 
-Each core package is imported in a fresh interpreter whose import system refuses numpy
-and pandas, so an accidental dependency fails here rather than in a reviewer's head.
+Each core package is imported in a fresh interpreter whose import system refuses those
+four packages, so an accidental dependency on the scientific stack fails here rather than
+in a reviewer's head. It does not block every package outside the standard library.
 """
 
 from __future__ import annotations
