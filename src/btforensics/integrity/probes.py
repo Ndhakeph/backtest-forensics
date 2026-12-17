@@ -6,7 +6,8 @@ Two comparison rules, on purpose:
   decisions, fills and ledger rows with bar <= c must be bit-identical. This is the
   conventional suffix check that existing leak detectors ship, so the catalogue can
   measure what that check misses.
-- **Time-stamped** (F-samebar, F-aux, F-actions; R1): a perturbation at instant theta
+- **Time-stamped** (F-samebar, F-aux, F-actions; the fill-time rule of PLAN.md section
+  12.5): a perturbation at instant theta
   changes data printing at or after theta. Then decisions with exec_time <= theta (no
   decision may read the print it executes at), fills with exec_time < theta, and ledger
   rows stamped (bar, 15:30) < theta must be bit-identical.
@@ -34,7 +35,8 @@ PROBES = ("F-future", "F-truncate", "F-samebar", "F-aux", "F-actions")
 MODES = ("x100", "shuffle", "reverse", "nan", "zero")
 BarTuple = tuple[float, float, float, float, float]  # open, high, low, close, volume
 
-# Draw ranges fixed by the Task 4 spec and its addendum.
+# Draw ranges. A stretched high or low moves 1 to 10% past every fixed price; a redrawn
+# open or close lands 5 to 95% of the way up the new range, so the bar stays valid.
 HIGH_LOW_STRETCH = (0.01, 0.10)
 INSIDE_RANGE = (0.05, 0.95)
 VOLUME_FACTOR = (0.02, 2.0)  # log-uniform, so a same-bar volume cap can bind
@@ -220,8 +222,8 @@ def prefix_diff(base: Canon, pert: Canon, c: int, *, by_exec_time: bool = False)
     """First differing bar after a cut at c, or None.
 
     By default, bar-indexed: decisions, fills and ledger rows with bar <= c. With
-    ``by_exec_time``, R1 at theta = (c+1, 09:15) instead, which also covers a decision at
-    bar c+1 executing at that open.
+    ``by_exec_time``, the fill-time rule at theta = (c+1, 09:15) instead, which also
+    covers a decision at bar c+1 executing at that open.
     """
     if by_exec_time:
         return _suffix_check(base, pert, (c + 1, OPEN_MIN))
@@ -237,7 +239,7 @@ def prefix_diff(base: Canon, pert: Canon, c: int, *, by_exec_time: bool = False)
 
 
 def _suffix_check(base: Canon, pert: Canon, theta: Instant) -> int | None:
-    """R1 at theta: decisions up to theta, fills and ledger rows strictly before it."""
+    """The fill-time rule at theta: decisions up to theta, fills and ledger rows before it."""
     return _earliest(
         first_diff(_upto(base.decisions, theta), _upto(pert.decisions, theta)),
         first_diff(_before(base.fills, theta), _before(pert.fills, theta)),
@@ -402,14 +404,25 @@ def _truncate(
 def _fills_not_reading(
     items: Sequence[Item], tau: Instant, t: int, fields: frozenset[str]
 ) -> list[Item]:
-    """Fills up to tau, minus those at bar t whose declared inputs were perturbed (addendum 1)."""
+    """Fills up to tau, minus those at bar t whose rule may read a perturbed field.
+
+    What a rule may read comes from ``FILL_RULES``, not from the fill's own declaration.
+    """
     return [i for i in _upto(items, tau) if not (i.bar == t and i.inputs & fields)]
 
 
 def _samebar(
     backtest: Backtest, market: Market, base: Canon, ff: int, rng: random.Random
 ) -> _Tally:
-    """R2 with the addendum: (a) perturb S minus open, (b) perturb S, per exec time at bar t."""
+    """Same-bar fields, per execution instant tau at a random bar t.
+
+    S is the set of bar-t fields that print at or after tau. Two perturbations per tau:
+    (a) S minus open: decisions up to tau and fills up to tau must not move, except fills
+    whose rule may read a perturbed field; (b) all of S, open included: decisions up to tau
+    must not move. Example at tau = (t, 09:15): S is every field; (a) moves high, low,
+    close and volume, so an open fill sized from volume[t] (X5) changes and fails; (b)
+    also moves open[t], which an open fill may read but a decision executing then may not.
+    """
     tally = _Tally()
     t = rng.randint(ff + 1, len(market) - 1)
     taus = sorted(

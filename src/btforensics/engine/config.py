@@ -54,7 +54,7 @@ class ExecutionConfig:
     rf_from: Literal["published", "auction_date"] = "published"  # T6
     ann_factor: float = 252.0  # M1 sets 365.0 on daily bars
     sharpe_on_excess: bool = True  # M2
-    cash_yield: bool = True  # idle cash earns aux "rf" when present (R3)
+    cash_yield: bool = True  # idle cash earns aux "rf" when present, so T6 has a channel
     # Daily bars cannot say whether the stop or the target printed first when both lie
     # inside [low, high] and the open lies between them. "stop_first" is the pessimistic
     # reading; intrabar.interval() runs both and reports the spread.

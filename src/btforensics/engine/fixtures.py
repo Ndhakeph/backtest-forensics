@@ -1,7 +1,9 @@
 """Seeded markets shared by the engine tests and the mutant catalogue.
 
 Each fixture is built once per process and cached; markets are immutable, so sharing is
-safe. Every number here is fixed by the G2 Task 3 spec.
+safe. The numbers are fixed, and chosen so the rows that need one have a live channel: a
+split and a dividend for the action probes, a stepped rate for the auxiliary probe, and
+one gap through a held position's stop.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from btforensics.engine.strategy import ZMeanReversion
 
 SYMBOLS = ("AAA", "BBB", "CCC", "DDD", "EEE")
 N_BARS = 300
-SPLIT_START = 120.0  # AAA's first close, so a 1:5 back adjustment lands below Rs 50 (R6)
+SPLIT_START = 120.0  # AAA's first close, so a 1:5 back adjustment lands below the Rs 50 filter
 RATE_LEVELS = ((0, 0.065), (60, 0.070), (140, 0.060), (220, 0.055))
 STOPS_CONFIG = ExecutionConfig(stop_pct=0.03, target_pct=0.06)
 GAP_AFTER = 30

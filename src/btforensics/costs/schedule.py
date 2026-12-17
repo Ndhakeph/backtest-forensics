@@ -1,7 +1,7 @@
 """Dated NSE cash-market equity delivery statutory and exchange fee schedule.
 
-Transcribed from the research schedule compiled 16-17 Dec 2026 covering 2010-01-01 onward
-with no gaps or overlaps. Primary regulatory and exchange references include:
+Each row covers a date range; together they run from 2010-01-01 onward with no gaps or
+overlaps (PLAN.md section 12.3). Primary regulatory and exchange references include:
 - STT: Finance Act 2006 s.76; Finance Act 2012; NSE/FATAX/20990, 23500, 27711, 32385,
   63809, 73524; STT Rules 2004 Rules 3 and 4.
 - NSE transaction charges (first-slab retail pass-through before 1 Oct 2024, flat thereafter):

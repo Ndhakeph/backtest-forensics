@@ -12,7 +12,7 @@ Per bar t, in this order:
    before t, after the open trades, since the touch prints later in the day;
 5. close fills when deciding and filling at close[t] (mutant X4); no same-bar re-entry;
 6. the decision at the close, executed at the next open (next_open);
-7. idle cash earns the aux "rf" rate (R3), published value unless mutant T6;
+7. idle cash earns the aux "rf" rate, the published value unless mutant T6;
 8. the ledger row, marked at the raw close.
 
 Like ``Strategy.prepare``, the loop is NOT causal by construction; the certifier checks.

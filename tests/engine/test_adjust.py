@@ -88,5 +88,5 @@ def test_full_sample_back_differs_from_forward_causal_before_split() -> None:
     back = full_sample_back(bars, actions)
     assert bars.close[0] == 120.0
     assert fwd[:150] == bars.close[:150]
-    assert all(b < 50.0 for b in back[:145])  # below the strategy's Rs 50 filter (R6)
+    assert all(b < 50.0 for b in back[:145])  # below the strategy's Rs 50 filter
     assert all(f != b for f, b in zip(fwd[:150], back[:150], strict=True))

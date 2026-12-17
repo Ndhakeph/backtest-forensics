@@ -264,7 +264,7 @@ def test_nan_suffix_does_not_raise_before_suffix(mode: str) -> None:
             assert rec.ledger[: cut + 1] == clean.ledger[: cut + 1]
 
 
-# ---------------------------------------------------------------- the spec's tests
+# ---------------------------------------------------------------- defect toggles and cash yield
 
 
 def test_l4_config_keeps_cash_nonnegative_but_breaks_identity() -> None:
