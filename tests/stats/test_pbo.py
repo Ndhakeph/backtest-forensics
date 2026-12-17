@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 
 import numpy as np
@@ -94,3 +95,28 @@ class TestPBOCSCV:
         zero_var[:, 1] = 0.01
         with pytest.raises(ValueError, match="zero variance"):
             pbo_cscv(zero_var, s=4)
+
+
+def _naive_pbo(perf: NDArray[np.float64], s: int) -> NDArray[np.float64]:
+    """CSCV written literally from the paper: concatenate rows, Sharpe, rank, logit."""
+    blocks = np.split(perf, s)
+    n = perf.shape[1]
+    lambdas = []
+    for combo in itertools.combinations(range(s), s // 2):
+        train = np.vstack([blocks[i] for i in combo])
+        test = np.vstack([blocks[i] for i in range(s) if i not in combo])
+        sr_is = train.mean(axis=0) / train.std(axis=0, ddof=1)
+        sr_oos = test.mean(axis=0) / test.std(axis=0, ddof=1)
+        best = int(np.argmax(sr_is))
+        rank = float((sr_oos < sr_oos[best]).sum()) + ((sr_oos == sr_oos[best]).sum() + 1) / 2
+        omega = rank / (n + 1)
+        lambdas.append(math.log(omega / (1 - omega)))
+    return np.asarray(lambdas, dtype=np.float64)
+
+
+@pytest.mark.parametrize(("s", "n"), [(8, 5), (10, 20), (16, 3)])
+def test_pooled_block_sums_equal_literal_concatenation(s: int, n: int) -> None:
+    rng = np.random.default_rng(7)
+    perf = rng.normal(0.0005, 0.01, (s * 25, n)) + rng.normal(0, 0.002, (s * 25, 1))
+    result = pbo_cscv(perf, s)
+    np.testing.assert_allclose(result.lambdas, _naive_pbo(perf, s), rtol=0, atol=1e-12)
