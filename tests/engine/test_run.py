@@ -594,3 +594,17 @@ def test_truncated_run_equals_prefix_of_full_run() -> None:
         assert part.ledger == full.ledger[:k]
         assert part.dividends == tuple(d for d in full.dividends if d[0] < k)
         assert part.interest == tuple(i for i in full.interest if i[0] < k)
+
+
+@pytest.mark.parametrize("mode", sorted(CORRUPTIONS))
+def test_corrupt_rates_and_actions_do_not_raise(mode: str) -> None:
+    from btforensics.data.synthetic import with_step_rate
+
+    base = with_step_rate(fixture_split(), levels=((0, 0.065), (100, 0.07)))
+    fn = CORRUPTIONS[mode]
+    changes = {("aux", "rf", "value", i): fn(base.aux[0].values[i]) for i in range(161, len(base))}
+    for k, action in enumerate(base.actions):
+        changes[("action", str(k), "value", 0)] = fn(action.value)
+    bad = base.with_values(changes)
+    for cfg in STRESS_CONFIGS:
+        make_backtest(ZMeanReversion(), cfg)(bad)  # must not raise
