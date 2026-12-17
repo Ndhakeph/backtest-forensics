@@ -332,9 +332,16 @@ class _Engine:
             return ("stop", stop if at_stop else o)
         if target is not None and o >= target:
             return ("target", o)
-        if stop is not None and lo <= stop:
+        stop_hit = stop is not None and lo <= stop
+        target_hit = target is not None and h >= target
+        if stop_hit and target_hit and self.cfg.intrabar == "target_first":
+            assert target is not None
+            return ("target", target)  # optimistic resolution of an ambiguous bar
+        if stop_hit:
+            assert stop is not None
             return ("stop", stop)  # pessimistic: the stop wins when both are touched
-        if target is not None and h >= target:
+        if target_hit:
+            assert target is not None
             return ("target", target)
         return None
 

@@ -14,6 +14,7 @@ from typing import Literal
 _CHOICES: dict[str, tuple[str, ...]] = {
     "fill_timing": ("next_open", "same_open", "same_close", "next_close"),
     "cash_update": ("combined", "sequential"),
+    "intrabar": ("stop_first", "target_first"),
     "fill_price": ("reference", "bar_best"),
     "stop_fill": ("gap_aware", "at_stop"),
     "cap_volume": ("trailing20", "same_bar"),
@@ -54,6 +55,10 @@ class ExecutionConfig:
     ann_factor: float = 252.0  # M1 sets 365.0 on daily bars
     sharpe_on_excess: bool = True  # M2
     cash_yield: bool = True  # idle cash earns aux "rf" when present (R3)
+    # Daily bars cannot say whether the stop or the target printed first when both lie
+    # inside [low, high] and the open lies between them. "stop_first" is the pessimistic
+    # reading; intrabar.interval() runs both and reports the spread.
+    intrabar: Literal["stop_first", "target_first"] = "stop_first"
     stop_pct: float | None = None  # C1 arms stops and targets
     target_pct: float | None = None
 
