@@ -1,0 +1,495 @@
+"""Causal probes: perturb what prints at or after an instant, then compare what came before.
+
+One rule, time-stamped end to end (R1). A suffix perturbation at instant theta changes
+data printing at or after theta. Afterwards these must be bit-identical:
+
+- decisions with exec_time <= theta (no decision may read the print it executes at);
+- fills with exec_time < theta;
+- ledger rows, each stamped at the close of its bar, with (bar, 15:30) < theta.
+
+The five probes draw theta differently: future corruption, truncation, the same bar,
+auxiliary series and corporate actions. Comparison is on canonical records in which every
+float is ``float.hex``, so NaN compares equal to NaN and nothing passes by rounding.
+A perturbed run that raises is counted under ``errors`` and is never evidence of a leak.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from collections import Counter
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from typing import Literal
+
+from btforensics.data import CLOSE_MIN, FIELDS, OPEN_MIN, PRINT_MIN, Bars, Instant, Market
+from btforensics.engine.record import Backtest, RunRecord
+from btforensics.integrity.stats import clopper_pearson
+
+Verdict = Literal["PASS", "FAIL", "NO-EVIDENCE", "N/A"]
+PROBES = ("F-future", "F-truncate", "F-samebar", "F-aux", "F-actions")
+MODES = ("x100", "shuffle", "reverse", "nan", "zero")
+BarTuple = tuple[float, float, float, float, float]  # open, high, low, close, volume
+
+# Draw ranges fixed by the Task 4 spec and its addendum.
+HIGH_LOW_STRETCH = (0.01, 0.10)
+INSIDE_RANGE = (0.05, 0.95)
+VOLUME_FACTOR = (0.02, 2.0)  # log-uniform, so a same-bar volume cap can bind
+AUX_BUMP = (0.5, 1.5)
+ACTION_BUMP = (0.2, 0.8)
+
+
+@dataclass(frozen=True, slots=True)
+class ProbeResult:
+    """One probe or invariant: counts, verdict, first offending bar, and a CI on detection.
+
+    ``ci`` is the exact Clopper-Pearson interval on detected / live when live > 0.
+    """
+
+    probe: str
+    samples: int
+    live: int
+    detected: int
+    errors: int
+    verdict: Verdict
+    first_bar: int | None
+    detail: str
+    ci: tuple[float, float] | None
+
+
+def probe_result(
+    probe: str,
+    samples: int,
+    live: int,
+    detected: int,
+    errors: int,
+    first_bar: int | None,
+    detail: str,
+    not_applicable: bool = False,
+) -> ProbeResult:
+    """Apply the verdict rule: FAIL if detected, PASS if live, N/A if absent, else NO-EVIDENCE."""
+    verdict: Verdict
+    if not_applicable:
+        verdict = "N/A"
+    elif detected > 0:
+        verdict = "FAIL"
+    elif live > 0:
+        verdict = "PASS"
+    else:
+        verdict = "NO-EVIDENCE"
+    ci = clopper_pearson(detected, live) if live > 0 else None
+    return ProbeResult(probe, samples, live, detected, errors, verdict, first_bar, detail, ci)
+
+
+# ------------------------------------------------------------ canonical records
+
+
+@dataclass(frozen=True, slots=True)
+class Item:
+    """One record item: when it happens, its bar, the fields it may read, and its identity."""
+
+    time: Instant
+    bar: int
+    inputs: frozenset[str]
+    key: tuple[object, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Canon:
+    """A record reduced to comparable items, built once per run."""
+
+    decisions: tuple[Item, ...]
+    fills: tuple[Item, ...]
+    ledger: tuple[Item, ...]
+    full: tuple[object, ...]
+
+
+def _h(x: float) -> str:
+    return float(x).hex()
+
+
+def canonical(rec: RunRecord) -> Canon:
+    """Every float as ``float.hex`` and every fee as ``str``, so equality is bit-identity."""
+    decisions = tuple(
+        Item(d.exec_time, d.bar, frozenset(), (d.bar, d.symbol, _h(d.weight), d.exec_time))
+        for d in rec.decisions
+    )
+    fills = tuple(
+        Item(
+            f.exec_time,
+            f.bar,
+            frozenset(f.inputs),
+            (
+                f.bar,
+                f.symbol,
+                f.side,
+                f.qty,
+                _h(f.ref_price),
+                _h(f.price),
+                tuple((x.name, str(x.amount)) for x in f.fees),
+                _h(f.fee_total),
+                f.rule,
+                f.exec_time,
+                f.inputs,
+            ),
+        )
+        for f in rec.fills
+    )
+    ledger = tuple(
+        Item(
+            (row.bar, CLOSE_MIN),
+            row.bar,
+            frozenset(),
+            (row.bar, _h(row.cash), row.positions, _h(row.equity)),
+        )
+        for row in rec.ledger
+    )
+    full = (
+        tuple(i.key for i in decisions),
+        tuple(i.key for i in fills),
+        tuple(i.key for i in ledger),
+        tuple((k, _h(v)) for k, v in rec.metrics.items()),
+        _h(rec.initial_cash),
+        rec.leverage_allowed,
+        _h(rec.slippage_bps),
+        tuple((b, s, _h(x)) for b, s, x in rec.dividends),
+        tuple((b, _h(x)) for b, x in rec.interest),
+    )
+    return Canon(decisions, fills, ledger, full)
+
+
+def first_diff(a: Sequence[Item], b: Sequence[Item]) -> int | None:
+    """The bar of the first item at which two projections differ, or None if identical."""
+    for x, y in zip(a, b, strict=False):
+        if x.key != y.key:
+            return min(x.bar, y.bar)
+    if len(a) == len(b):
+        return None
+    longer = a if len(a) > len(b) else b
+    return longer[min(len(a), len(b))].bar
+
+
+def _upto(items: Sequence[Item], theta: Instant) -> list[Item]:
+    return [i for i in items if i.time <= theta]
+
+
+def _before(items: Sequence[Item], theta: Instant) -> list[Item]:
+    return [i for i in items if i.time < theta]
+
+
+def _earliest(*bars: int | None) -> int | None:
+    found = [b for b in bars if b is not None]
+    return min(found) if found else None
+
+
+def _suffix_check(base: Canon, pert: Canon, theta: Instant) -> int | None:
+    """R1 at theta: decisions up to theta, fills and ledger rows strictly before it."""
+    return _earliest(
+        first_diff(_upto(base.decisions, theta), _upto(pert.decisions, theta)),
+        first_diff(_before(base.fills, theta), _before(pert.fills, theta)),
+        first_diff(_before(base.ledger, theta), _before(pert.ledger, theta)),
+    )
+
+
+# ------------------------------------------------------------ perturbations
+
+
+def corrupt_suffix(market: Market, c: int, mode: str, rng: random.Random) -> Market:
+    """Corrupt every field of every symbol on bars c+1 .. n-1. The result is not validated.
+
+    ``shuffle`` and ``reverse`` reorder whole suffix bars (one order for all symbols), so
+    each bar's OHLCV stays together.
+    """
+    if mode not in MODES:
+        raise ValueError(f"unknown corruption mode {mode!r}; expected one of {MODES}")
+    n = len(market)
+    order = list(range(c + 1, n))
+    if mode == "shuffle":
+        rng.shuffle(order)
+    elif mode == "reverse":
+        order.reverse()
+
+    def column(col: tuple[float, ...]) -> tuple[float, ...]:
+        head, tail = col[: c + 1], col[c + 1 :]
+        if mode == "x100":
+            return head + tuple(x * 100.0 for x in tail)
+        if mode == "nan":
+            return head + (math.nan,) * len(tail)
+        if mode == "zero":
+            return head + (0.0,) * len(tail)
+        return head + tuple(col[j] for j in order)
+
+    bars = tuple(Bars(*(column(getattr(b, f)) for f in FIELDS)) for b in market.bars)
+    return replace(market, bars=bars)
+
+
+def perturb_bar(bar: BarTuple, fields: frozenset[str], rng: random.Random) -> BarTuple:
+    """A valid bar in which exactly the named fields move; the others keep their values.
+
+    A perturbed high (low) stretches beyond every fixed price; a perturbed open or close
+    is redrawn inside the new [low, high]. Volume scales by a log-uniform factor.
+    """
+    o, h, lo, c, v = bar
+    u1 = rng.uniform(*HIGH_LOW_STRETCH)
+    u2 = rng.uniform(*HIGH_LOW_STRETCH)
+    v_close = rng.uniform(*INSIDE_RANGE)
+    v_open = rng.uniform(*INSIDE_RANGE)
+    w = math.exp(rng.uniform(math.log(VOLUME_FACTOR[0]), math.log(VOLUME_FACTOR[1])))
+    fixed = [x for name, x in (("open", o), ("close", c)) if name not in fields]
+    new_h = max([h, *fixed]) * (1.0 + u1) if "high" in fields else h
+    new_lo = min([lo, *fixed]) * (1.0 - u2) if "low" in fields else lo
+
+    def inside(frac: float) -> float:
+        return min(new_h, max(new_lo, new_lo + frac * (new_h - new_lo)))
+
+    new_c = inside(v_close) if "close" in fields else c
+    new_o = inside(v_open) if "open" in fields else o
+    new_v = v * w if "volume" in fields else v
+    return (new_o, new_h, new_lo, new_c, new_v)
+
+
+def perturb_samebar(market: Market, t: int, fields: frozenset[str], rng: random.Random) -> Market:
+    """``perturb_bar`` on bar t of every symbol, with independent draws per symbol."""
+    changes: dict[tuple[str, str, str, int], float] = {}
+    for sym, b in zip(market.symbols, market.bars, strict=True):
+        old: BarTuple = (b.open[t], b.high[t], b.low[t], b.close[t], b.volume[t])
+        new = perturb_bar(old, fields, rng)
+        for name, x in zip(FIELDS, new, strict=True):
+            if name in fields:
+                changes[("bar", sym, name, t)] = x
+    return market.with_values(changes)
+
+
+# ------------------------------------------------------------ sampling and tallies
+
+
+class _Tally:
+    """Counts for one probe; a sample is live, detected, or an error."""
+
+    __slots__ = ("detected", "errors", "first", "kinds", "live", "names", "samples")
+
+    def __init__(self) -> None:
+        self.samples = self.live = self.detected = self.errors = 0
+        self.first: int | None = None
+        self.kinds: Counter[str] = Counter()  # "kind:live" and "kind:hit" counts
+        self.names: Counter[str] = Counter()  # exception type names
+
+    def error(self, name: str) -> None:
+        self.samples += 1
+        self.errors += 1
+        self.names[name] += 1
+
+    def outcome(self, kind: str, live: bool, first: int | None) -> None:
+        self.samples += 1
+        if live:
+            self.live += 1
+            self.kinds[f"{kind}:live"] += 1
+        if first is not None:
+            self.detected += 1
+            self.kinds[f"{kind}:hit"] += 1
+            self.first = first if self.first is None else min(self.first, first)
+
+    def result(self, probe: str) -> ProbeResult:
+        kinds = sorted({k.split(":")[0] for k in self.kinds})
+        parts = [f"{k} {self.kinds[k + ':hit']}/{self.kinds[k + ':live']}" for k in kinds]
+        detail = "detected/live by kind: " + (", ".join(parts) if parts else "none")
+        if self.names:
+            errs = ", ".join(f"{n} x{c}" for n, c in sorted(self.names.items()))
+            detail += f"; errors: {errs}"
+        return probe_result(
+            probe, self.samples, self.live, self.detected, self.errors, self.first, detail
+        )
+
+
+def _attempt(backtest: Backtest, market: Market) -> Canon | str:
+    """The canonical record of a perturbed run, or the exception type name if it raised."""
+    try:
+        return canonical(backtest(market))
+    except Exception as exc:  # any failure under corruption is no evidence, never a FAIL
+        return type(exc).__name__
+
+
+def _future(backtest: Backtest, market: Market, base: Canon, ff: int, rng: random.Random) -> _Tally:
+    tally = _Tally()
+    c = rng.randint(ff, len(market) - 2)
+    mode = rng.choice(MODES)
+    pert = _attempt(backtest, corrupt_suffix(market, c, mode, rng))
+    if isinstance(pert, str):
+        tally.error(pert)
+    else:
+        tally.outcome(mode, pert.full != base.full, _suffix_check(base, pert, (c + 1, OPEN_MIN)))
+    return tally
+
+
+def _truncate(
+    backtest: Backtest, market: Market, base: Canon, ff: int, rng: random.Random
+) -> _Tally:
+    """R1 at (c+1, 09:15) on ``market.truncate(c+1)``, over baseline items with bar <= c.
+
+    A market cut at c+1 has no bar c+1, so a run on it cannot emit an item for that bar.
+    A same-open decision at bar c+1 executes at theta itself; without the bar filter its
+    mere absence would fail a causal engine. F-future checks that decision's content.
+    """
+    tally = _Tally()
+    c = rng.randint(ff, len(market) - 2)
+    pert = _attempt(backtest, market.truncate(c + 1))
+    if isinstance(pert, str):
+        tally.error(pert)
+        return tally
+    first = _suffix_check(_bars_upto(base, c), pert, (c + 1, OPEN_MIN))
+    tally.outcome("cut", any(i.bar <= c for i in base.fills), first)
+    return tally
+
+
+def _bars_upto(can: Canon, c: int) -> Canon:
+    def keep(items: tuple[Item, ...]) -> tuple[Item, ...]:
+        return tuple(i for i in items if i.bar <= c)
+
+    return Canon(keep(can.decisions), keep(can.fills), keep(can.ledger), can.full)
+
+
+def _fills_not_reading(
+    items: Sequence[Item], tau: Instant, t: int, fields: frozenset[str]
+) -> list[Item]:
+    """Fills up to tau, minus those at bar t whose declared inputs were perturbed (addendum 1)."""
+    return [i for i in _upto(items, tau) if not (i.bar == t and i.inputs & fields)]
+
+
+def _samebar(
+    backtest: Backtest, market: Market, base: Canon, ff: int, rng: random.Random
+) -> _Tally:
+    """R2 with the addendum: (a) perturb S minus open, (b) perturb S, per exec time at bar t."""
+    tally = _Tally()
+    t = rng.randint(ff + 1, len(market) - 1)
+    taus = sorted(
+        {i.time for i in base.decisions if i.time[0] == t}
+        | {i.time for i in base.fills if i.time[0] == t}
+    )
+    live = False
+    hits_a: list[int | None] = []
+    hits_b: list[int | None] = []
+    for tau in taus:
+        s_fields = frozenset(f for f in FIELDS if PRINT_MIN[f] >= tau[1])
+        a_fields = s_fields - {"open"}
+        pa: Canon | str | None = None
+        if a_fields:
+            pa = _attempt(backtest, perturb_samebar(market, t, a_fields, rng))
+            if isinstance(pa, str):
+                tally.error(pa)
+                return tally
+            live = live or pa.full != base.full
+            hits_a.append(
+                _earliest(
+                    first_diff(_upto(base.decisions, tau), _upto(pa.decisions, tau)),
+                    first_diff(
+                        _fills_not_reading(base.fills, tau, t, a_fields),
+                        _fills_not_reading(pa.fills, tau, t, a_fields),
+                    ),
+                )
+            )
+        if not s_fields:
+            continue
+        if s_fields == a_fields and isinstance(pa, Canon):
+            pb = pa  # at the close, S has no open, so (a) and (b) perturb the same set
+        else:
+            got = _attempt(backtest, perturb_samebar(market, t, s_fields, rng))
+            if isinstance(got, str):
+                tally.error(got)
+                return tally
+            pb = got
+            live = live or pb.full != base.full
+        hits_b.append(first_diff(_upto(base.decisions, tau), _upto(pb.decisions, tau)))
+    first_a, first_b = _earliest(*hits_a), _earliest(*hits_b)
+    kind = "b" if first_a is None and first_b is not None else "a"
+    tally.outcome(kind, live, _earliest(first_a, first_b))
+    return tally
+
+
+def _aux(backtest: Backtest, market: Market, base: Canon, ff: int, rng: random.Random) -> _Tally:
+    tally = _Tally()
+    k = rng.randrange(len(market.aux))
+    series = market.aux[k]
+    theta = series.known_at[rng.randint(0, len(market) - 1)]
+    u = rng.uniform(*AUX_BUMP)
+    values = tuple(
+        x * (1.0 + u) if known >= theta else x
+        for x, known in zip(series.values, series.known_at, strict=True)
+    )
+    aux = (*market.aux[:k], replace(series, values=values), *market.aux[k + 1 :])
+    pert = _attempt(backtest, replace(market, aux=aux))
+    if isinstance(pert, str):
+        tally.error(pert)
+    else:
+        tally.outcome(series.name, pert.full != base.full, _suffix_check(base, pert, theta))
+    return tally
+
+
+def _actions(
+    backtest: Backtest, market: Market, base: Canon, ff: int, rng: random.Random
+) -> _Tally:
+    tally = _Tally()
+    announce = market.actions[rng.randrange(len(market.actions))].announce_index
+    theta = (announce, CLOSE_MIN)
+    if rng.random() < 0.5:
+        kind = "drop"
+        actions = tuple(a for a in market.actions if a.announce_index < announce)
+    else:
+        kind = "alter"
+        u = rng.uniform(*ACTION_BUMP)
+        actions = tuple(
+            replace(a, value=a.value * (1.0 + u)) if a.announce_index >= announce else a
+            for a in market.actions
+        )
+    pert = _attempt(backtest, replace(market, actions=actions))
+    if isinstance(pert, str):
+        tally.error(pert)
+    else:
+        tally.outcome(kind, pert.full != base.full, _suffix_check(base, pert, theta))
+    return tally
+
+
+_SampleFn = Callable[[Backtest, Market, Canon, int, random.Random], _Tally]
+
+
+def run_probes(
+    backtest: Backtest, market: Market, baseline: RunRecord, *, r: int, seed: int
+) -> tuple[ProbeResult, ...]:
+    """The five causal probes, r samples each, from one ``random.Random(seed)``."""
+    rng = random.Random(seed)
+    base = canonical(baseline)
+    n = len(market)
+    ff = min((f.bar for f in baseline.fills), default=None)
+    absent = {"F-aux": not market.aux, "F-actions": not market.actions}
+    plan: tuple[tuple[str, _SampleFn], ...] = (
+        ("F-future", _future),
+        ("F-truncate", _truncate),
+        ("F-samebar", _samebar),
+        ("F-aux", _aux),
+        ("F-actions", _actions),
+    )
+    results: list[ProbeResult] = []
+    for probe, sample in plan:
+        if absent.get(probe, False):
+            results.append(probe_result(probe, 0, 0, 0, 0, None, "data class absent", True))
+            continue
+        # Suffix cuts come from [ff, n-2] and same-bar draws from [ff+1, n-1]: both are
+        # empty when the baseline never fills before its last bar.
+        if ff is None or ff > n - 2:
+            results.append(probe_result(probe, 0, 0, 0, 0, None, "no baseline fill before the end"))
+            continue
+        total = _Tally()
+        for _ in range(r):
+            _merge(total, sample(backtest, market, base, ff, rng))
+        results.append(total.result(probe))
+    return tuple(results)
+
+
+def _merge(into: _Tally, one: _Tally) -> None:
+    into.samples += one.samples
+    into.live += one.live
+    into.detected += one.detected
+    into.errors += one.errors
+    into.kinds.update(one.kinds)
+    into.names.update(one.names)
+    if one.first is not None:
+        into.first = one.first if into.first is None else min(into.first, one.first)

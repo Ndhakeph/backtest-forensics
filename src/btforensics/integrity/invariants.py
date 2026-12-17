@@ -1,0 +1,245 @@
+"""Ledger and metric invariants, checked on the baseline record alone.
+
+Each check rebuilds something the record reports from the record's own flows (and the
+market's raw bars), then compares. Tolerance: |a - b| <= 1e-6 + 1e-9 * max(|a|, |b|).
+
+- L1-cash: cash at every row equals initial cash plus fills, dividends and interest.
+- L3-solvency: cash never goes below zero unless the record allows leverage.
+- L4-range: every fill price lies inside its raw bar, widened by the slippage.
+- L5-position: positions equal the cumulative signed fill quantity, splits applied.
+- L6-adverse: slippage never favours the trader.
+- M-recompute: reported metrics match a recomputation from ledger equity with the true
+  annualisation factor and the published risk-free rate.
+
+An invariant with nothing to check is NO-EVIDENCE.
+"""
+
+from __future__ import annotations
+
+import math
+import statistics
+from collections import defaultdict
+from collections.abc import Sequence
+from datetime import date
+from itertools import pairwise
+
+from btforensics.data import CLOSE_MIN, Market
+from btforensics.engine.record import METRIC_KEYS, RunRecord
+from btforensics.integrity.probes import ProbeResult, probe_result
+
+INVARIANTS = ("L1-cash", "L3-solvency", "L4-range", "L5-position", "L6-adverse", "M-recompute")
+ABS_TOL, REL_TOL = 1e-6, 1e-9
+PRICE_EPS = 1e-9
+SOLVENCY_EPS = 1e-9
+
+
+def _close(a: float, b: float) -> bool:
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return float(a).hex() == float(b).hex()
+    return abs(a - b) <= ABS_TOL + REL_TOL * max(abs(a), abs(b))
+
+
+def _summary(probe: str, checked: int, bad: Sequence[int], detail: str) -> ProbeResult:
+    """Counts are items checked (live) and items breaking (detected); first_bar is the earliest."""
+    head = f"{len(bad)} of {checked} break" if checked else "nothing to check"
+    return probe_result(
+        probe,
+        checked,
+        checked,
+        len(bad),
+        0,
+        min(bad) if bad else None,
+        f"{head}; {detail}" if detail else head,
+    )
+
+
+# ------------------------------------------------------------ ledger invariants
+
+
+def _cash(rec: RunRecord) -> ProbeResult:
+    flows: defaultdict[int, list[float]] = defaultdict(list)
+    for bar, _, amount in rec.dividends:
+        flows[bar].append(amount)
+    for f in rec.fills:
+        notional = f.qty * f.price
+        flows[f.bar].append(-(notional + f.fee_total) if f.side == 1 else notional - f.fee_total)
+    for bar, amount in rec.interest:
+        flows[bar].append(amount)
+    cash, done, detail = rec.initial_cash, -1, ""
+    bad: list[int] = []
+    for row in sorted(rec.ledger, key=lambda r: r.bar):
+        for bar in sorted(b for b in flows if done < b <= row.bar):
+            for amount in flows[bar]:
+                cash += amount
+        done = row.bar
+        if not _close(cash, row.cash):
+            if not bad:
+                detail = f"bar {row.bar}: ledger {row.cash!r}, flows give {cash!r}"
+            bad.append(row.bar)
+    return _summary("L1-cash", len(rec.ledger), bad, detail)
+
+
+def _solvency(rec: RunRecord) -> ProbeResult:
+    if rec.leverage_allowed:
+        return probe_result("L3-solvency", 0, 0, 0, 0, None, "leverage allowed", True)
+    bad = [row.bar for row in rec.ledger if not row.cash >= -SOLVENCY_EPS]
+    worst = min((row.cash for row in rec.ledger), default=0.0)
+    return _summary("L3-solvency", len(rec.ledger), bad, f"lowest cash {worst!r}")
+
+
+def _range(rec: RunRecord, market: Market) -> ProbeResult:
+    bps = rec.slippage_bps / 1e4
+    detail = ""
+    bad: list[int] = []
+    for f in rec.fills:
+        if f.symbol in market.symbols and 0 <= f.bar < len(market):
+            bars = market.bars_of(f.symbol)
+            lo = bars.low[f.bar] * (1.0 - bps) - PRICE_EPS
+            hi = bars.high[f.bar] * (1.0 + bps) + PRICE_EPS
+            ok = lo <= f.price <= hi
+        else:
+            lo = hi = math.nan
+            ok = False
+        if not ok:
+            if not bad:
+                detail = f"{f.symbol} bar {f.bar} {f.rule} at {f.price!r} outside [{lo!r}, {hi!r}]"
+            bad.append(f.bar)
+    return _summary("L4-range", len(rec.fills), bad, detail)
+
+
+def _position(rec: RunRecord, market: Market) -> ProbeResult:
+    splits: defaultdict[int, list[tuple[str, float]]] = defaultdict(list)
+    for a in market.actions:
+        if a.kind == "split":
+            splits[a.ex_index].append((a.symbol, a.value))
+    fills: defaultdict[int, list[tuple[str, int]]] = defaultdict(list)
+    for f in rec.fills:
+        fills[f.bar].append((f.symbol, f.side * f.qty))
+    held: dict[str, int] = {}
+    done, detail = -1, ""
+    bad: list[int] = []
+    for row in sorted(rec.ledger, key=lambda r: r.bar):
+        for bar in range(done + 1, row.bar + 1):
+            for sym, ratio in splits.get(bar, ()):
+                if held.get(sym, 0) and ratio > 0 and math.isfinite(held[sym] * ratio):
+                    held[sym] = math.floor(held[sym] * ratio)
+            for sym, qty in fills.get(bar, ()):
+                held[sym] = held.get(sym, 0) + qty
+        done = row.bar
+        expected = {s: q for s, q in held.items() if q != 0}
+        reported = {s: q for s, q in row.positions if q != 0}
+        if expected != reported:
+            if not bad:
+                detail = f"bar {row.bar}: ledger {reported}, fills give {expected}"
+            bad.append(row.bar)
+    return _summary("L5-position", len(rec.ledger), bad, detail)
+
+
+def _adverse(rec: RunRecord) -> ProbeResult:
+    detail = ""
+    bad: list[int] = []
+    for f in rec.fills:
+        ok = (
+            f.price >= f.ref_price - PRICE_EPS
+            if f.side == 1
+            else f.price <= f.ref_price + PRICE_EPS
+        )
+        if not ok:
+            if not bad:
+                side = "buy" if f.side == 1 else "sell"
+                detail = f"{f.symbol} bar {f.bar} {side} at {f.price!r} vs ref {f.ref_price!r}"
+            bad.append(f.bar)
+    return _summary("L6-adverse", len(rec.fills), bad, detail)
+
+
+# ------------------------------------------------------------ metrics
+
+
+def true_ann_factor(dates: Sequence[date]) -> float:
+    """252 for daily bars, 52 for weekly, 12 otherwise, from the median calendar gap."""
+    if len(dates) < 2:
+        return 252.0
+    gap = statistics.median((b - a).days for a, b in pairwise(dates))
+    if gap <= 4:
+        return 252.0
+    return 52.0 if gap <= 8 else 12.0
+
+
+def published_rf(market: Market) -> tuple[float, ...] | None:
+    """Per bar t, the latest "rf" value (index <= t) known by the close of t, else 0."""
+    series = next((a for a in market.aux if a.name == "rf"), None)
+    if series is None:
+        return None
+    out: list[float] = []
+    for t in range(len(market)):
+        now = (t, CLOSE_MIN)
+        out.append(
+            next((series.values[i] for i in range(t, -1, -1) if series.known_at[i] <= now), 0.0)
+        )
+    return tuple(out)
+
+
+def _div(num: float, den: float) -> float:
+    return num / den if den != 0 else math.nan
+
+
+def recompute_metrics(rec: RunRecord, market: Market) -> dict[str, float]:
+    """Metrics from ledger equity: excess-return Sharpe on population sd, true annualisation.
+
+    Returns are measured against the previous equity, the first against initial cash.
+    Drawdown runs from the first equity; CAGR uses growth ** (ann / bars) - 1.
+    """
+    ann = true_ann_factor(market.dates)
+    rf_all = published_rf(market)
+    equity = [row.equity for row in rec.ledger]
+    rf = [rf_all[row.bar] if rf_all is not None else 0.0 for row in rec.ledger]
+    prev = [rec.initial_cash, *equity[:-1]]
+    x = [_div(e, p) - 1.0 - rfi / ann for e, p, rfi in zip(equity, prev, rf, strict=True)]
+    mean = sum(x) / len(x)
+    sd = math.sqrt(sum((xi - mean) * (xi - mean) for xi in x) / len(x))
+    sharpe = mean / sd * math.sqrt(ann) if sd != 0 else 0.0
+    peak, mdd = equity[0], 0.0
+    for e in equity:
+        peak = e if e > peak else peak
+        dd = 1.0 - _div(e, peak) if peak > 0 else math.nan
+        mdd = dd if dd > mdd else mdd
+    growth = equity[-1] / rec.initial_cash
+    if growth > 0:
+        try:
+            cagr = float(growth ** (ann / len(equity))) - 1.0
+        except OverflowError:
+            cagr = math.inf
+    else:
+        cagr = -1.0 if growth <= 0 else math.nan
+    return {
+        "total_return": growth - 1.0,
+        "cagr": cagr,
+        "sharpe": sharpe,
+        "max_drawdown": mdd,
+        "ann_factor": ann,
+    }
+
+
+def _recompute(rec: RunRecord, market: Market) -> ProbeResult:
+    if not rec.ledger:
+        return _summary("M-recompute", 0, [], "")
+    again = recompute_metrics(rec, market)
+    wrong = [k for k in METRIC_KEYS if not _close(rec.metrics[k], again[k])]
+    detail = ", ".join(f"{k} reported {rec.metrics[k]!r} vs {again[k]!r}" for k in wrong)
+    head = f"{len(wrong)} of {len(METRIC_KEYS)} metrics differ"
+    n = len(METRIC_KEYS)
+    return probe_result(
+        "M-recompute", n, n, len(wrong), 0, None, f"{head}; {detail}" if wrong else head
+    )
+
+
+def check_invariants(rec: RunRecord, market: Market) -> tuple[ProbeResult, ...]:
+    """L1-cash, L3-solvency, L4-range, L5-position, L6-adverse, M-recompute, in that order."""
+    return (
+        _cash(rec),
+        _solvency(rec),
+        _range(rec, market),
+        _position(rec, market),
+        _adverse(rec),
+        _recompute(rec, market),
+    )
