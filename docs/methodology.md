@@ -1,0 +1,201 @@
+# Methodology
+
+A backtest simulates a trading rule on past data. Small bugs (reading future prices, omitting statutory fees, or cherry-picking from a grid) can invent profits that never existed.
+
+This guide explains every method in `btforensics` in plain language: the question it answers, how it works step by step, what it cannot tell you, and where it lives in the code. Run numbers live in the README and reports, not here.
+
+## 1. The one rule
+
+**Question.** Did any decision or fill use data that did not yet exist at that moment?
+
+**How it works.** Every datum in `Market` carries a print time, `Instant = (bar_index, minute_of_day)` in IST: daily `open` prints at `09:15` (minute 555); daily `high`, `low`, `close`, and `volume` print at `15:30` (minute 930); auxiliary series carry an explicit `known_at` instant per bar; corporate actions print at `15:30` on `announce_index`.
+
+Every output (`Decision`, `Fill`, `LedgerRow`) is also time-stamped. Causality reduces to one rule (`PLAN.md` section 12):
+
+1. Nothing printing at or after a decision's execution time may change that decision.
+2. Nothing outside a fill rule's declared inputs may change that fill.
+
+The certifier enforces its own fixed table (`FILL_RULES`) for bar `t`, never trusting self-reports:
+
+| Fill rule | Time | May read on bar `t` | Must not read on bar `t` |
+|---|---|---|---|
+| `open` | `09:15` | `open` | `high`, `low`, `close`, `volume` |
+| `stop` | `09:15` | `open`, `high`, `low` | `close`, `volume` |
+| `target` | `09:15` | `open`, `high`, `low` | `close`, `volume` |
+| `close` | `15:30` | `close` | `high`, `low`, `volume` |
+
+Letting `stop` and `target` (at `09:15`) read `high` and `low` is the one deliberate exemption, because daily bars cannot tell when inside the day a level was touched. Every other field obeys strict print-time order: an `open` fill cannot read `high`, `low`, `close`, or `volume`, and a `close` fill must follow a decision made before `15:30` without reading `close[t]`.
+
+**Cannot tell you.** Timing is not realism (liquidity, auctions, circuits, overfitting), nor can it see data altered before entering `Market`.
+
+**Code.** `src/btforensics/data/market.py`, `src/btforensics/engine/record.py`, `src/btforensics/integrity/probes.py`.
+
+## 2. The certifier
+
+**Question.** Given only a black-box function `Market -> RunRecord`, does the backtest depend on later-printing data or break any ledger, fill, declaration, or metric rule?
+
+**How it works.** `certify` runs the backtest once on the unmodified `Market` (baseline), runs five randomized probes (`r` draws each, default 32, from the first baseline fill bar `ff` onward), and checks eight deterministic invariants on the baseline. Probes encode floats via `float.hex` for bit-identity (`NaN` equals `NaN`); invariants use tolerance `1e-6 + 1e-9*max(|a|, |b|)` so benign floating-point reassociation does not false-alarm.
+
+### Causal probes
+
+| Probe | Comparison | Perturbation | Catches |
+|---|---|---|---|
+| `F-future` | Bar-indexed (`bar<=c`) | Corrupts bars `c+1..n-1` (`x100`, `shuffle`, `reverse`, `nan`, `zero`) | Future-bar signal or adjustment leaks |
+| `F-truncate` | Bar-indexed (`bar<=c`) | Slices market to `0..c` and earlier-announced actions | Future reads and sample-length effects |
+| `F-samebar` | Time-stamped | Valid OHLCV edits of post-execution bar-`t` fields | Same-bar decision and fill leaks |
+| `F-aux` | Time-stamped | Scales aux values with `known_at>=theta` up 50% to 150% | Pre-publication rate or index reads |
+| `F-actions` | Time-stamped | Drops (50%) or bumps (20% to 80%) actions with `announce_index>=a` | Pre-announcement action reads |
+
+**Why `F-future` and `F-truncate` are bar-indexed on purpose.** Common open-source checkers corrupt or cut bars after `c` and compare `bar <= c`. Mirroring that rule lets our ablation measure what it misses. Because `bar <= c` excludes bar `c+1`, a decision on `c+1` reading `close[c+1]` and filling at `open[c+1]` (same-open) or `close[c+1]` (same-close) is invisible to both probes. Also, a market cut at `c` lacks bar `c+1`, so time-stamped comparison would fail clean engines on absence.
+
+**`F-samebar`: perturbations (a), (b), (c) and fill-anchored draws.** Every draw keeps OHLCV valid (`high` stretches 1% to 10% above fixed prices, `low` 1% to 10% below, redrawn `open`/`close` lands 5% to 95% inside `[low, high]`, `volume` scales log-uniformly by 0.02x to 2.0x). For each uniform bar `t` in `[ff, n-1]`:
+
+- **(a)** For each execution instant `tau` on bar `t`, take bar-`t` fields `S` printing at or after `tau` and perturb `S - {open}`. Decisions and non-reading fills up to `tau` (by `FILL_RULES`) must stay bit-identical.
+- **(b)** Perturb all of `S` (including `open` at `09:15`); decisions with `exec_time <= tau` must stay bit-identical, catching decisions reading their own execution print.
+- **(c) Fill-anchored draw.** For each non-open rule's forbidden set `U_r` (`{close, volume}` for `stop`/`target`; `{high, low, volume}` for `close`), uniform draws rarely hit a stop or close bar. Instead, draw `t_c` uniformly from baseline bars carrying a fill of those rules (else `t`), perturb `U_r` on `t_c`, and require bar-`t_c` fills of those rules to stay bit-identical. This stays an iid draw from a declared set while concentrating power where those leaks occur.
+
+### Invariants
+
+- **`L1-cash`**: replays `initial_cash`, fills (notional and fees), dividends, and interest against ledger cash (within tolerance).
+- **`L3-solvency`**: unless `leverage_allowed` (`N/A`), cash stays at or above `-1e-9`. (A separate `L2-fees` check is not implemented.)
+- **`L4-range`**: fill price lies in raw `[low*(1-slip), high*(1+slip)]` (within `1e-9`).
+- **`L5-position`**: replays signed fill quantities and splits; non-zero positions match the ledger exactly.
+- **`L6-adverse`**: slippage never favours the trader (buys `>= ref_price`, sells `<= ref_price`, within `1e-9`).
+- **`L-equity`**: ledger equity equals cash plus holdings marked at raw `close[bar]` (within tolerance).
+- **`M-recompute`**: recomputes total return, CAGR, max drawdown, annualisation (median gap: 252 daily, 52 weekly, 12 monthly), and excess-return Sharpe (published `rf`) from ledger equity. Accepts `ddof` 0 or 1 and `equity[0]` or `initial_cash` peak; skips Sharpe when excess-return sd is at or below `1e-12`.
+- **`D-declared`**: verifies fill `exec_time` and `inputs` match `FILL_RULES`, every `stop`/`target` is a full sell exit to zero shares, and every `open`/`close` fill has a decision for that symbol at or before `exec_time`.
+
+### Verdicts and Clopper-Pearson intervals
+
+Each check yields `N/A` (feature absent), `FAIL` (violation detected), `PASS` (zero violations across at least one live sample, where perturbation changed the full record or the invariant checked items), or `NO-EVIDENCE` (zero live samples; exceptions under perturbation count under `errors`, never `PASS` or `FAIL`). The certificate is `FAIL` if any item fails, `PASS` if all non-`N/A` items pass, else `NO-EVIDENCE`.
+
+For each probe with `live > 0`, `clopper_pearson` computes the exact two-sided 95% binomial interval on per-draw detection rate `p` via log-space tail bisection (Clopper and Pearson 1934). Zero hits in `live` draws still leaves a positive upper bound on `p`, because a rare leak can escape every draw. For separate iid uniform draws, `detection_bound(p_lower, r) = 1 - (1 - p_lower)^r` lower-bounds detection in `r` draws. Thus `PASS` means "no evidence of a leak at this power", not a proof.
+
+**Cannot tell you.** Cannot prove causality (undecidable in general), perturb state outside `Market`, catch upstream vendor adjustment, or measure edge.
+
+**Code.** `src/btforensics/integrity/certify.py`, `src/btforensics/integrity/probes.py`, `src/btforensics/integrity/invariants.py`, `src/btforensics/integrity/stats.py`, `src/btforensics/report.py`.
+
+## 3. Testing the tester
+
+**Question.** Does the certifier catch target bugs via the right probes, avoid false alarms on clean engines, and expose its blind spots?
+
+**How it works.** Using mutation testing (DeMillo, Lipton, and Sayward 1978) and metamorphic testing (Chen, Cheung, and Yiu 1998), `CATALOGUE` pairs seeded synthetic markets with backtests (mostly single field flips on `ExecutionConfig`). Each row declares both an **expected verdict** and an **exact expected failing probe set**. A `FAIL` row matches only if `actual == "FAIL"` and `failing == expected_probes`; `btf mutants` exits non-zero on any mismatch.
+
+| Class | Rows | Role |
+|---|---|---|
+| `temporal` | T1-T6, X4, R3, R5 | Signal, timing, adjustment, and rate look-ahead |
+| `ledger` | L1-L5, R4 | Fees, slippage sign, solvency, cash clamp, position/mark |
+| `execution` | X1-X3, X5, R1, R2 | Gap stops, bar-best/adjusted fills, volume caps, close-confirmed stops |
+| `metric` | M1, M2 | 365-day annualisation, total-return Sharpe labelled excess |
+| `equivalent` | E1 | Sequential cash update (`cash-notional-fee`): causal, last-bit shift, `PASS` |
+| `boundary` | B1 | Decide close `t`, fill close `t+1`: causal, `PASS` |
+| `control` | C0a, C0b, C1-C5 | Clean engine (regimes, stops, actions, rates, `ddof=1`, `initial_cash` peak): `PASS` |
+| `blind-spot` | T7, K1 | Real leaks surviving (`PASS`) by design |
+
+**Controls and equivalent mutant.** Any `FAIL` on `B1`, `C0a` to `C5`, or `E1` is a false alarm. `E1` tests both equality rules: invariants accept its last-bit shift by tolerance; probes compare `E1` only with itself.
+
+**Survivors by design (`T7`, `K1`).** **T7 (`CapturedFrame`)** reads a frame captured at construction instead of `Market`, beyond black-box perturbation. **K1 (`vendor_adjusted`)** arrives pre-adjusted with actions stripped; nothing inside the engine leaks, so only `check_raw` (Section 7) catches it.
+
+**Reviewer-found rows (`R1` to `R5`).** Five bypasses found by an independent reviewer (18 Dec 2026) are permanent regressions (`reviewer_found=True`): **R1** (close fills capped by `volume[t]`, `F-samebar`), **R2** (stop confirmed by `close[t] < stop`, fill-anchored `F-samebar`), **R3** (same-close fill without decisions, `D-declared`), **R4** (positions marked at `high[t]`, `L-equity`), and **R5** (same-open leak only on first fill bar `ff`, caught once sampling includes `ff`, `F-samebar`).
+
+**Census, not a sample.** The catalogue is a hand-built roster, not a random sample of bugs, so its total carries no confidence interval.
+
+**Ablation table.** `runner.summary` groups checks into **future-only** (`F-future`, `F-truncate`), **fill-time** (`F-samebar`, `F-aux`, `F-actions`), and **invariants** (all eight checks), reporting **catches**, **unique catches**, and **still caught without it**. Shared catches (like `X2`: `F-samebar` and `L6-adverse`) count in `catches` for both and `unique` for neither.
+
+**Cannot tell you.** Cannot guarantee catching an unimagined leak class or measure bug frequency in practice.
+
+**Code.** `src/btforensics/mutants/catalogue.py`, `src/btforensics/mutants/runner.py`, `src/btforensics/engine/fixtures.py`, `src/btforensics/engine/config.py`.
+
+## 4. Attribution
+
+**Question.** When several defects separate a naive backtest from an audited one, how much of the gap belongs to each defect, and how do they interact?
+
+**How it works.** Flipping defects one at a time depends on order whenever defects interact (e.g., costs bite harder when another bug adds trades).
+
+1. **Full `2^k` factorial (`run_factorial`).** Evaluates all `2^k` subsets of up to `k=6` toggles (`Factor`, at most 64 runs) in bitmask order from audited (`empty`) to naive (`all`). Non-finite cells store `None`, causing attribution to raise.
+2. **Shapley values two ways (`attribute`).** Splits `v(all)-v(none)` via two independent algorithms that must agree per factor within `1e-9`:
+   - *Permutations* (`shapley_by_permutation`, Shapley 1953): averages marginal jumps `v(S U {i})-v(S)` over all `k!` orders.
+   - *Harsanyi dividends* (`shapley_by_dividends`, Harsanyi 1963): computes coalition synergy `d(S) = sum_{T<=S} (-1)^(|S|-|T|)*v(T)` (Moebius inversion) and splits equally: `phi_i = sum_{i in S} d(S)/|S|`.
+3. **Identity vs cross-check.** Every permutation telescopes from `v(none)` to `v(all)`, so `sum(phi) = v(all)-v(none)` is an algebraic identity for any table, not evidence. Agreement between permutations and dividends to `1e-9` is the real cross-check.
+4. **Interactions and null factors.** `d({i})` are main effects; `d({i,j}) = v({i,j})-v({i})-v({j})+v(none)` are pairwise interactions; `higher_order_mass = sum(|d(S)| for |S|>=3)`. If factor `i` changes no coalition, the null-player property sets `phi_i=0`. Pre-registered inactive defects (`T3`, `T5`, `T6`) stay in the table and report zero.
+5. **Primary vs secondary response.** Primary is the backtest's reported Sharpe (`rec.metrics.sharpe`, excess return per unit volatility), explaining its headline: `M1` (365-day annualisation) moves the headline without changing a rupee. Secondary is ledger annualised log return (`ln(E_last/initial_cash)*252/n`, `ann_log_return`), measuring actual money and giving `M1` zero share.
+
+**Cannot tell you.** Shapley values allocate one historical gap over a declared toggle set; they are not real-world causal effects and carry no time-series (HAC) intervals.
+
+**Code.** `src/btforensics/attribution/factorial.py`, `src/btforensics/attribution/shapley.py`, `src/btforensics/casestudy.py`.
+
+## 5. Statistics
+
+**Question.** After auditing, is the Sharpe ratio plausibly skill, or consistent with noise, fat tails, autocorrelation, or searching a grid?
+
+**Conventions.** Deflation uses: (1) sample standard deviation (`ddof=1`) on daily excess returns (`sharpe()`); (2) raw kurtosis (`3` for normal) and sample skewness; and (3) annualised inputs (`sr_annual`, `var_sr_annual`, `periods_per_year=252.0`) to `dsr()`, which computes the annualised benchmark and de-annualises both by `sqrt(periods_per_year)` before calling `psr()` in per-period units.
+
+- **PSR (`psr`, Bailey and Lopez de Prado 2012).** Probability that true per-period Sharpe exceeds `sr_star` (e.g. `0`): normal CDF of `(sr-sr_star)*sqrt(n-1) / sqrt(1 - skew*sr + ((kurt-1)/4)*sr^2)`. Negative skew and fat tails lower PSR. Ignores multiple testing and autocorrelation.
+- **MinTRL (`min_trl`, Bailey and Lopez de Prado 2012).** Observations needed for `1-alpha` confidence (default `0.05`) that true Sharpe beats `sr_star`: `1 + (1 - skew*sr + ((kurt-1)/4)*sr^2)*(z_{1-alpha}/(sr-sr_star))^2` (undefined for `sr <= sr_star`). Assumes stationary iid returns and one trial.
+- **DSR and `N_eff` sensitivity (`dsr`, `dsr_sensitivity`, Bailey and Lopez de Prado 2014).** Probability that the winner of `N` trials beats the expected maximum of `N` zero-skill trials, `sr0 = sqrt(V)*((1-gamma)*Phi^-1(1-1/N) + gamma*Phi^-1(1-1/(N*e)))` (`gamma` Euler-Mascheroni, `V` sample variance of annualised trial Sharpes, `sr0=0` at `N=1`), via `psr` after de-annualising. Reports declared `N` (`15` in `reports/preregistration.md`) plus two effective counts from the active correlation matrix: **participation ratio** `(sum(lambda_i))^2/sum(lambda_i^2)` (`n_eff_participation`) and **implied independent trials** `rho_bar + (1 - rho_bar) * N` clipped to `[1, N]` (`n_eff_equicorrelation`, the paper's Appendix A.3, Eq. 9: it slides from `N` when the trials are uncorrelated to `1` when they are identical), crossed with `V x {0.5, 1.0, 2.0}`. Fails if unrecorded trials were discarded.
+- **PBO by CSCV (`pbo_cscv`, Bailey, Borwein, Lopez de Prado, and Zhu 2017).** Trims the `T x N` excess-return matrix from the start so even `S` divides `T` (`S=10` primary; `{8, 12, 16}` sensitivity), forms `S` contiguous blocks, and evaluates all `C(S, S/2)` half/half splits using per-period sample Sharpes (`ddof=1`). Picks in-sample winner `n*` (lowest index breaks ties), computes out-of-sample relative rank `omega = rank_oos(n*)/(N+1)` (average ties) and logit `lambda = ln(omega/(1-omega))`, and returns the fraction with `lambda <= 0`. *Noise floor and zero-variance rule:* columns with split sd at or below `1e-12*max(1, max|x|)` (matching `sharpe()`) get Sharpe `0.0`; no-trade variants remain as trials with Sharpe `0`. Disrupts long-range dependence at block cuts and measures rank stability, not absolute edge.
+- **Stationary bootstrap (`stationary_bootstrap_ci`, Politis and Romano 1994).** 95% Sharpe CI under serial dependence: draws `B=2000` length-`T` resamples from circularly wrapped geometric-length blocks (`mean_block=20`), computes annualised Sharpe (zero-variance resamples map to `0.0`), and takes `alpha/2` and `1-alpha/2` quantiles. Sensitive to `mean_block` and heavy tails.
+- **Lo's eta (`lo_eta`, `lo_adjusted_sharpe`, Lo 2002).** From autocorrelations `rho_1..rho_{q-1}` (`q=252`), computes `eta(q) = q / sqrt(q + 2*sum_{k=1}^{q-1} (q-k)*rho_k)`. Zero autocorrelation gives `sqrt(q)`; positive autocorrelation lowers `eta(q)` and `eta(q)*SR_daily`. Estimating 251 lags is noisy (diagnostic only).
+
+**Code.** `src/btforensics/stats/sharpe.py`, `src/btforensics/stats/pbo.py`, `src/btforensics/stats/bootstrap.py`, `src/btforensics/casestudy.py`.
+
+## 6. What daily data cannot tell you: the intrabar interval
+
+**Question.** When stop-loss and target both lie inside one daily bar, how wide is the gap between pessimistic and optimistic intraday order?
+
+**How it works.** For a position entered before bar `t`: gap exits check `open[t]` first (both resolutions exit at `open[t]`, so gaps add no ambiguity). When `open[t]` lies strictly between stop and target while `low[t] <= stop` and `high[t] >= target`, daily bars cannot tell which hit first. `intrabar.interval` runs the engine twice (`intrabar="stop_first"` vs `"target_first"`), reporting `(min, max)` per metric and `ambiguous_bars`. One position per symbol, gap-aware exits, and no same-bar re-entry make these two runs exact bounds.
+
+**Cannot tell you.** Which path occurred, or anything about auctions, circuits, queue priority, partial fills, latency, or T+1 settlement.
+
+**Code.** `src/btforensics/intrabar.py`, `src/btforensics/engine/run.py`, `src/btforensics/report.py`.
+
+## 7. Data
+
+**Question.** How do we feed reproducible raw Indian equity prices without committing licensed data or letting vendor adjustment hide look-ahead?
+
+**How it works.**
+
+1. **Yahoo's "unadjusted" prices are split-adjusted.** With `yfinance` (pinned to `1.7.0`) and `auto_adjust=False`, Yahoo still divides OHLC by future splits (multiplying volume) and split-adjusts dividends, leaving only dividends in `Adj Close`.
+2. **Rebuilding raw prices (`reconstruct_raw`, `raw_dividend`).** `scripts/fetch_data.py` multiplies each bar's OHLC by `split_factor_after` (product of later split ratios), divides volume by it, and multiplies dividends by it to recover Rs per share held. The engine then owns adjustment (`forward_causal` vs `full_sample_back`), keeping it visible to probes.
+3. **Scaled split-jump check (`check_raw`).** Every split (`ex_index >= 1`) must satisfy `|log(close[ex-1]/open[ex]) - log(ratio)| <= 0.5*|log(ratio)|`. Scaling to `|log(ratio)|` handles small (3:2) and large (1:10) splits alike; vendor-adjusted series stay near `1.0` and raise `DataError`, catching mutant `K1`.
+4. **Calendar from traded symbols only.** `load()` intersects dates across traded CSVs. The index (`^NSEI`) is an untraded auxiliary series (`index_close`); missing index days never drop trading days and carry forward the prior print with its true `known_at` instant.
+5. **SHA-256 manifest, nothing committed.** `scripts/fetch_data.py` writes CSVs to gitignored `data/raw/` and records source, fetch date, `yfinance` version, range, row counts, and a SHA-256 per file in `data/manifest.json`. `load()` verifies every hash first. Because Yahoo, `yfinance`, and NSE forbid redistribution, no CSV is committed; CI runs on synthetic fixtures.
+
+**Cannot tell you.** Cannot remove survivorship bias (today's large caps chosen with hindsight), restore delisted stocks, or supply a licence-safe RBI T-bill series (the case study uses a constant rate plus sensitivity).
+
+**Code.** `scripts/fetch_data.py`, `src/btforensics/data/loader.py`, `src/btforensics/engine/adjust.py`, `src/btforensics/data/synthetic.py`.
+
+## 8. Costs
+
+**Question.** What would each NSE equity delivery trade have cost in brokerage and statutory charges on its exact date?
+
+**How it works.** `RATE_SCHEDULE` holds dated `RateRow` entries from 2010-01-01 onward with no gaps or overlaps. Every row carries a `source_id` citing its primary Finance Act, SEBI notification, or NSE/NCL circular.
+
+| Component | Dated schedule (2010 to 2026) | Statutory rounding |
+|---|---|---|
+| STT (`stt_delivery`) | 0.125% both sides to 30 Jun 2012; 0.1% from 1 Jul 2012 | Nearest rupee, half-up |
+| Exchange (`nse_txn`) | Top slab before 1 Oct 2024 (Rs 325, 345, 325, 322/crore); Rs 297 from Oct 2024; Rs 306.99/crore from Mar 2026 | Paisa (`Rs 0.01`), half-up |
+| IPFT (`nse_ipft`) | Rs 0.01/crore to Mar 2023; Rs 10 to Feb 2026; Rs 0.01/crore from Mar 2026 | Paisa (`Rs 0.01`), half-up |
+| SEBI fee (`sebi_turnover_fee`) | Rs 10, 20 (May 2014), 15 (Apr 2017), 10 (Apr 2019), 5 (Jun 2020 to Mar 2021), Rs 10/crore from Apr 2021 | Paisa (`Rs 0.01`), half-up |
+| Stamp duty (`stamp_duty_delivery`) | 0.01% both sides to 30 Jun 2020 (Maharashtra proxy); 0.015% buy only from 1 Jul 2020 | Ceiling to whole rupee before Jul 2020; nearest rupee, half-up from Jul 2020 |
+| Indirect tax (`indirect_tax`) | Service tax 10.3% to 15.0% before Jul 2017 (brokerage+exchange); GST 18% from Jul 2017 (+IPFT), +SEBI from 18 Jul 2022 | Paisa (`Rs 0.01`), half-up on rounded base sum |
+
+`IndiaDelivery.fees` converts notional to exact `Decimal`, rounds each statutory line separately by its row's mode, and taxes the sum of rounded base lines. Pre-July-2020 stamp duty rounds **up** (`ROUND_CEILING`, matching the Maharashtra Stamp Act: "One rupee for every rupees 10,000 or part thereof"), while post-July-2020 stamp duty and STT round half-up to the nearest rupee. `BrokerageOnly` and `FlatBps` share `CostModel` for baselines and sensitivity.
+
+**Cannot tell you.** STT legally uses daily VWAP rather than fill price; pre-July-2020 stamp duty varied by state; pre-October-2024 exchange charges were slabbed; sell-day DP charges are omitted; market impact beyond fixed slippage is not modelled.
+
+**Code.** `src/btforensics/costs/schedule.py`, `src/btforensics/costs/models.py`.
+
+## 9. References
+
+- Bailey, D. H., and Lopez de Prado, M. (2012). The Sharpe Ratio Efficient Frontier. *Journal of Risk*, 15(2), 3-44.
+- Bailey, D. H., and Lopez de Prado, M. (2014). The Deflated Sharpe Ratio: Correcting for Selection Bias, Backtest Overfitting, and Non-Normality. *Journal of Portfolio Management*, 40(5), 94-107.
+- Bailey, D. H., Borwein, J., Lopez de Prado, M., and Zhu, Q. J. (2017; published online 2016). The Probability of Backtest Overfitting. *Journal of Computational Finance*, 20(4), 39-69.
+- Lo, A. W. (2002). The Statistics of Sharpe Ratios. *Financial Analysts Journal*, 58(4), 36-52.
+- Politis, D. N., and Romano, J. P. (1994). The Stationary Bootstrap. *Journal of the American Statistical Association*, 89(428), 1303-1313.
+- Clopper, C. J., and Pearson, E. S. (1934). The use of confidence or fiducial limits illustrated in the case of the binomial. *Biometrika*, 26(4), 404-413.
+- Shapley, L. S. (1953). A Value for n-Person Games. In *Contributions to the Theory of Games II*, Annals of Mathematics Studies 28, pp. 307-317.
+- Harsanyi, J. C. (1963). A Simplified Bargaining Model for the n-Person Cooperative Game. *International Economic Review*, 4(2), 194-220.
+- Moehle, N., Boyd, S., and Ang, A. (2021). Shapley attribution of investment process features (arXiv:2102.05799; the closest prior use of exact Shapley attribution over investment-process features).
+- DeMillo, R. A., Lipton, R. J., and Sayward, F. G. (1978). Hints on Test Data Selection: Help for the Practicing Programmer. *Computer*, 11(4), 34-41. (Mutation testing.)
+- Chen, T. Y., Cheung, S. C., and Yiu, S. M. (1998). Metamorphic Testing: A New Approach for Generating Next Test Cases. Technical Report HKUST-CS98-01, Hong Kong University of Science and Technology. (Metamorphic testing.)
