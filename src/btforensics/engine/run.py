@@ -1,8 +1,9 @@
 """The reference event loop: one function of (strategy, config, costs, cash) per market.
 
 Per bar t, in this order:
-1. corporate actions going ex at t: a split scales held shares (and the stop entry
-   price); a dividend credits shares held at the previous close times the amount;
+1. corporate actions going ex at t: splits apply first (scaling held shares and the stop
+   entry price, and removing holdings rounded to zero), then dividends credit held shares
+   times the amount;
 2. gap exits: a position entered before t whose stop or target the open itself crossed
    exits at the open (at the stop under mutant X1), before any new order, reading open[t]
    only;
@@ -43,7 +44,6 @@ from btforensics.engine.strategy import Strategy
 
 TRADING_DAYS = 252.0  # true annualisation of the cash yield on business-daily bars
 CAP_WINDOW = 20
-MAX_STEP_DOWN = 3
 STOP_INPUTS = ("open", "high", "low")
 Side = Literal[1, -1]
 
@@ -161,18 +161,26 @@ class _Engine:
         return weights
 
     def _actions(self, t: int) -> None:
-        for action in self.m.actions:
-            if action.ex_index != t:
+        on_bar = [a for a in self.m.actions if a.ex_index == t]
+        for action in on_bar:
+            if action.kind != "split":
                 continue
             s, held = action.symbol, self.held.get(action.symbol, 0)
-            if action.kind == "split":
-                ratio = action.value
-                scaled = _floor(held * ratio) if ratio > 0 else None
-                if held and scaled is not None:
+            ratio = action.value
+            scaled = _floor(held * ratio) if ratio > 0 else None
+            if held and scaled is not None:
+                if scaled > 0:
                     self.held[s] = scaled
                     bar, price = self.entry[s]
                     self.entry[s] = (bar, price / ratio)
-            elif held and (credit := held * action.value) != 0:
+                else:
+                    self.held.pop(s, None)
+                    self.entry.pop(s, None)
+        for action in on_bar:
+            if action.kind == "split":
+                continue
+            s, held = action.symbol, self.held.get(action.symbol, 0)
+            if held and (credit := held * action.value) != 0:
                 self.cash += credit
                 self.dividends.append((t, s, credit))
 
@@ -239,22 +247,26 @@ class _Engine:
         return fees, float(sum((f.amount for f in fees), start=0))
 
     def _affordable(self, t: int, qty: int, price: float) -> int:
-        """Largest buy quantity up to ``qty`` whose notional plus fees fits in cash.
+        """Largest buy quantity in ``[0, qty]`` whose notional plus fees fits in cash."""
+        if qty <= 0:
+            return 0
 
-        For fees that never fall as notional rises, floor((cash - fees(qty)) / price) always
-        fits; the step-down only guards cost models that break that.
-        """
-        if qty * price + self._fees(t, 1, qty * price)[1] <= self.cash:
+        def fits(q: int) -> bool:
+            notional = q * price
+            if not math.isfinite(notional):
+                return False
+            return notional + self._fees(t, 1, notional)[1] <= self.cash
+
+        if fits(qty):
             return qty
-        q = _floor((self.cash - self._fees(t, 1, qty * price)[1]) / price)
-        q = min(q, qty - 1) if q is not None else 0
-        for _ in range(MAX_STEP_DOWN + 1):
-            if q <= 0:
-                return 0
-            if q * price + self._fees(t, 1, q * price)[1] <= self.cash:
-                return q
-            q -= 1
-        return 0
+        lo, hi = 0, qty
+        while lo + 1 < hi:
+            mid = (lo + hi) // 2
+            if fits(mid):
+                lo = mid
+            else:
+                hi = mid
+        return lo
 
     def _fill(
         self,
