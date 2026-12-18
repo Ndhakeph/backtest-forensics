@@ -12,7 +12,7 @@ import sys
 
 import pytest
 
-CORE = ("data", "engine", "costs", "integrity", "mutants", "intrabar", "attribution")
+CORE = ("data", "engine", "costs", "integrity", "mutants", "intrabar", "attribution", "report")
 
 BLOCKER = """
 import sys
