@@ -1,0 +1,723 @@
+{
+  "inputs": {
+    "manifest_path": "data/manifest.json",
+    "manifest_sha256": "f0fc4a41ab5485dd043be42c5f6fd0274a729af007b4256a5aca5436c564b212",
+    "commit": "6583e52",
+    "r": 32,
+    "seed": 0,
+    "rf": 0.065,
+    "symbols": [
+      "RELIANCE.NS",
+      "HDFCBANK.NS",
+      "ICICIBANK.NS",
+      "INFY.NS",
+      "TCS.NS",
+      "ITC.NS",
+      "LT.NS",
+      "HINDUNILVR.NS"
+    ],
+    "n_bars": 3949,
+    "n_trials": 15
+  },
+  "verdict": "no evidence of edge after costs",
+  "naive": {
+    "winner": "rsi_30_60",
+    "winner_strategy": "rsi14(30,60)",
+    "reported_sharpe": 1.01332326389257,
+    "ann_log_return": 0.18020761620448966,
+    "grid": [
+      {
+        "label": "ma_5_50",
+        "strategy": "ma(5,50)",
+        "reported_sharpe": 0.27125366725993266
+      },
+      {
+        "label": "ma_5_100",
+        "strategy": "ma(5,100)",
+        "reported_sharpe": 0.0778325164838518
+      },
+      {
+        "label": "ma_5_200",
+        "strategy": "ma(5,200)",
+        "reported_sharpe": 0.2964893776297814
+      },
+      {
+        "label": "ma_10_50",
+        "strategy": "ma(10,50)",
+        "reported_sharpe": 0.037701285512882675
+      },
+      {
+        "label": "ma_10_100",
+        "strategy": "ma(10,100)",
+        "reported_sharpe": 0.2373767853254394
+      },
+      {
+        "label": "ma_10_200",
+        "strategy": "ma(10,200)",
+        "reported_sharpe": 0.41903468592127596
+      },
+      {
+        "label": "ma_20_50",
+        "strategy": "ma(20,50)",
+        "reported_sharpe": 0.11008698289108924
+      },
+      {
+        "label": "ma_20_100",
+        "strategy": "ma(20,100)",
+        "reported_sharpe": 0.3697323146877698
+      },
+      {
+        "label": "ma_20_200",
+        "strategy": "ma(20,200)",
+        "reported_sharpe": 0.45457648058823613
+      },
+      {
+        "label": "mom_top2",
+        "strategy": "mom12-1(top2)",
+        "reported_sharpe": 0.342485809685767
+      },
+      {
+        "label": "mom_top3",
+        "strategy": "mom12-1(top3)",
+        "reported_sharpe": 0.6115729112105965
+      },
+      {
+        "label": "rsi_25_50",
+        "strategy": "rsi14(25,50)",
+        "reported_sharpe": 0.43552268555577034
+      },
+      {
+        "label": "rsi_25_60",
+        "strategy": "rsi14(25,60)",
+        "reported_sharpe": 0.5213236582535036
+      },
+      {
+        "label": "rsi_30_50",
+        "strategy": "rsi14(30,50)",
+        "reported_sharpe": 0.6974842885608836
+      },
+      {
+        "label": "rsi_30_60",
+        "strategy": "rsi14(30,60)",
+        "reported_sharpe": 1.01332326389257
+      }
+    ]
+  },
+  "certificate": {
+    "verdict": "FAIL",
+    "failing": [
+      "F-future",
+      "L4-range",
+      "M-recompute"
+    ],
+    "r": 32,
+    "seed": 0,
+    "probes": [
+      {
+        "probe": "F-future",
+        "verdict": "FAIL",
+        "samples": 32,
+        "live": 32,
+        "detected": 13,
+        "errors": 0,
+        "first_bar": 14,
+        "detail": "detected/live by kind: nan 7/7, reverse 0/6, shuffle 0/8, x100 0/4, zero 6/7",
+        "ci": [
+          0.23698410055174313,
+          0.5935507534235231
+        ]
+      },
+      {
+        "probe": "F-truncate",
+        "verdict": "PASS",
+        "samples": 32,
+        "live": 32,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "detected/live by kind: cut 0/32",
+        "ci": [
+          0.0,
+          0.10888116067935316
+        ]
+      },
+      {
+        "probe": "F-samebar",
+        "verdict": "PASS",
+        "samples": 32,
+        "live": 32,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "detected/live by kind: a 0/32",
+        "ci": [
+          0.0,
+          0.10888116067935316
+        ]
+      },
+      {
+        "probe": "F-aux",
+        "verdict": "PASS",
+        "samples": 32,
+        "live": 12,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "detected/live by kind: rf 0/12",
+        "ci": [
+          0.0,
+          0.2646484693970511
+        ]
+      },
+      {
+        "probe": "F-actions",
+        "verdict": "PASS",
+        "samples": 32,
+        "live": 32,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "detected/live by kind: alter 0/20, drop 0/12",
+        "ci": [
+          0.0,
+          0.10888116067935316
+        ]
+      },
+      {
+        "probe": "L1-cash",
+        "verdict": "PASS",
+        "samples": 3949,
+        "live": 3949,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 3949 break",
+        "ci": [
+          0.0,
+          0.0009336938576734806
+        ]
+      },
+      {
+        "probe": "L3-solvency",
+        "verdict": "PASS",
+        "samples": 3949,
+        "live": 3949,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 3949 break; lowest cash 1.5714626234786822",
+        "ci": [
+          0.0,
+          0.0009336938576734806
+        ]
+      },
+      {
+        "probe": "L4-range",
+        "verdict": "FAIL",
+        "samples": 4899,
+        "live": 4899,
+        "detected": 7,
+        "errors": 0,
+        "first_bar": 408,
+        "detail": "7 of 4899 break; INFY.NS bar 408 stop at 2325.5994186 outside [2170.514297606422, 2275.1370000009997]",
+        "ci": [
+          0.0005746639368674283,
+          0.0029417740627608606
+        ]
+      },
+      {
+        "probe": "L5-position",
+        "verdict": "PASS",
+        "samples": 3949,
+        "live": 3949,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 3949 break",
+        "ci": [
+          0.0,
+          0.0009336938576734806
+        ]
+      },
+      {
+        "probe": "L6-adverse",
+        "verdict": "PASS",
+        "samples": 4899,
+        "live": 4899,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 4899 break",
+        "ci": [
+          0.0,
+          0.0007527027893358368
+        ]
+      },
+      {
+        "probe": "L-equity",
+        "verdict": "PASS",
+        "samples": 3949,
+        "live": 3949,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 3949 break",
+        "ci": [
+          0.0,
+          0.0009336938576734806
+        ]
+      },
+      {
+        "probe": "M-recompute",
+        "verdict": "FAIL",
+        "samples": 5,
+        "live": 5,
+        "detected": 3,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "3 of 5 metrics differ; cagr reported 0.29824713855496077 vs 0.19746595065119737, sharpe reported 1.01332326389257 vs 0.7302000296853385 or 0.7301075700420826, ann_factor reported 365.0 vs 252.0",
+        "ci": [
+          0.14663279963467307,
+          0.9472550494736831
+        ]
+      },
+      {
+        "probe": "D-declared",
+        "verdict": "PASS",
+        "samples": 4899,
+        "live": 4899,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 4899 break",
+        "ci": [
+          0.0,
+          0.0007527027893358368
+        ]
+      }
+    ]
+  },
+  "attribution": {
+    "computable": true,
+    "status": "ok",
+    "factors": [
+      "T3",
+      "T5",
+      "T6",
+      "X1",
+      "COSTS",
+      "M1"
+    ],
+    "primary": {
+      "response": "reported_sharpe",
+      "computable": true,
+      "status": "ok",
+      "null_factors": [
+        "T3",
+        "T5",
+        "T6"
+      ],
+      "none_cells": [],
+      "v_none": 0.5025288015023407,
+      "v_all": 1.01332326389257,
+      "phi": {
+        "T3": 0.0,
+        "T5": 0.0,
+        "T6": 0.0,
+        "X1": 0.06782545289548421,
+        "COSTS": 0.1835067236093844,
+        "M1": 0.25946228588536074
+      },
+      "phi_by_dividends": {
+        "T3": 0.0,
+        "T5": 0.0,
+        "T6": 0.0,
+        "X1": 0.06782545289548421,
+        "COSTS": 0.1835067236093844,
+        "M1": 0.2594622858853607
+      },
+      "max_method_diff": 5.551115123125783e-17,
+      "main_effects": {
+        "T3": 0.0,
+        "T5": 0.0,
+        "T6": 0.0,
+        "X1": 0.060616986956338215,
+        "COSTS": 0.1658246412526686,
+        "M1": 0.2358735415118659
+      },
+      "pairwise": {
+        "T3:T5": 0.0,
+        "T3:T6": 0.0,
+        "T3:X1": 0.0,
+        "T3:COSTS": 0.0,
+        "T3:M1": 0.0,
+        "T5:T6": 0.0,
+        "T5:X1": 0.0,
+        "T5:COSTS": 0.0,
+        "T5:M1": 0.0,
+        "T6:X1": 0.0,
+        "T6:COSTS": 0.0,
+        "T6:M1": 0.0,
+        "X1:COSTS": 0.0012295999739788677,
+        "X1:M1": 0.013042924007536927,
+        "COSTS:M1": 0.03399015684267648
+      },
+      "higher_order_mass": 0.0002166118451643051
+    },
+    "secondary": {
+      "response": "ann_log_return",
+      "computable": true,
+      "status": "ok",
+      "null_factors": [
+        "T3",
+        "T5",
+        "T6",
+        "M1"
+      ],
+      "none_cells": [],
+      "v_none": 0.1396256223458074,
+      "v_all": 0.18020761620448966,
+      "phi": {
+        "T3": 0.0,
+        "T5": 0.0,
+        "T6": 0.0,
+        "X1": 0.010660703922909187,
+        "COSTS": 0.029921289935773088,
+        "M1": 0.0
+      },
+      "phi_by_dividends": {
+        "T3": 0.0,
+        "T5": 0.0,
+        "T6": 0.0,
+        "X1": 0.010660703922909187,
+        "COSTS": 0.029921289935773088,
+        "M1": 0.0
+      },
+      "max_method_diff": 0.0,
+      "main_effects": {
+        "T3": 0.0,
+        "T5": 0.0,
+        "T6": 0.0,
+        "X1": 0.010626850154778572,
+        "COSTS": 0.029887436167642473,
+        "M1": 0.0
+      },
+      "pairwise": {
+        "T3:T5": 0.0,
+        "T3:T6": 0.0,
+        "T3:X1": 0.0,
+        "T3:COSTS": 0.0,
+        "T3:M1": 0.0,
+        "T5:T6": 0.0,
+        "T5:X1": 0.0,
+        "T5:COSTS": 0.0,
+        "T5:M1": 0.0,
+        "T6:X1": 0.0,
+        "T6:COSTS": 0.0,
+        "T6:M1": 0.0,
+        "X1:COSTS": 6.770753626123005e-05,
+        "X1:M1": 0.0,
+        "COSTS:M1": 0.0
+      },
+      "higher_order_mass": 0.0
+    }
+  },
+  "audited": {
+    "winner": "rsi_30_60",
+    "no_trades": false,
+    "sharpe": 0.5024651701248775,
+    "sharpe_per_period": 0.0316523305386235,
+    "ann_log_return": 0.1396256223458074,
+    "total_return": 7.917558098563928,
+    "cagr": 0.1498432426510719,
+    "max_drawdown": 0.363251473465921,
+    "skew": 0.01457957592137435,
+    "kurt": 9.350620413145528,
+    "psr_0": 0.976549629232912,
+    "min_trl_05": 2705.8954787801867,
+    "var_sr_annual": 0.05254286158364192,
+    "dsr_declared": 0.6487631178052355,
+    "dsr_sensitivity": [
+      {
+        "n_trials_label": "declared",
+        "n_trials": 15.0,
+        "v_multiplier": 0.5,
+        "dsr": 0.8029315376411367
+      },
+      {
+        "n_trials_label": "declared",
+        "n_trials": 15.0,
+        "v_multiplier": 1.0,
+        "dsr": 0.6487631178052355
+      },
+      {
+        "n_trials_label": "declared",
+        "n_trials": 15.0,
+        "v_multiplier": 2.0,
+        "dsr": 0.38862009012076415
+      },
+      {
+        "n_trials_label": "participation",
+        "n_trials": 2.286521853170942,
+        "v_multiplier": 0.5,
+        "dsr": 0.942699585507128
+      },
+      {
+        "n_trials_label": "participation",
+        "n_trials": 2.286521853170942,
+        "v_multiplier": 1.0,
+        "dsr": 0.9204772316483664
+      },
+      {
+        "n_trials_label": "participation",
+        "n_trials": 2.286521853170942,
+        "v_multiplier": 2.0,
+        "dsr": 0.8786970223026527
+      },
+      {
+        "n_trials_label": "equicorrelation",
+        "n_trials": 6.910975664469159,
+        "v_multiplier": 0.5,
+        "dsr": 0.8649339681364456
+      },
+      {
+        "n_trials_label": "equicorrelation",
+        "n_trials": 6.910975664469159,
+        "v_multiplier": 1.0,
+        "dsr": 0.7692602076601069
+      },
+      {
+        "n_trials_label": "equicorrelation",
+        "n_trials": 6.910975664469159,
+        "v_multiplier": 2.0,
+        "dsr": 0.5864106899027213
+      }
+    ],
+    "pbo_s10": 0.051587301587301584,
+    "pbo": {
+      "8": {
+        "s": 8,
+        "trimmed_rows": 3944,
+        "n_strategies": 15,
+        "pbo": 0.014285714285714285,
+        "n_combinations": 70,
+        "note": null
+      },
+      "10": {
+        "s": 10,
+        "trimmed_rows": 3940,
+        "n_strategies": 15,
+        "pbo": 0.051587301587301584,
+        "n_combinations": 252,
+        "note": null
+      },
+      "12": {
+        "s": 12,
+        "trimmed_rows": 3948,
+        "n_strategies": 15,
+        "pbo": 0.10064935064935066,
+        "n_combinations": 924,
+        "note": null
+      },
+      "16": {
+        "s": 16,
+        "trimmed_rows": 3936,
+        "n_strategies": 15,
+        "pbo": 0.09937839937839937,
+        "n_combinations": 12870,
+        "note": null
+      }
+    },
+    "bootstrap_ci_95": [
+      0.03820626908098474,
+      0.9872374829455333
+    ],
+    "lo_eta": 20.518000658274225,
+    "lo_eta_ratio": 1.2925125510012658,
+    "lo_adjusted_sharpe": 0.6494425388273903,
+    "intrabar": {
+      "bounds": {
+        "total_return": [
+          7.917558098563928,
+          7.917558098563928
+        ],
+        "cagr": [
+          0.14984324265107185,
+          0.14984324265107185
+        ],
+        "sharpe": [
+          0.5025288015023407,
+          0.5025288015023407
+        ],
+        "max_drawdown": [
+          0.363251473465921,
+          0.363251473465921
+        ],
+        "ann_factor": [
+          252.0,
+          252.0
+        ]
+      },
+      "ambiguous_bars": []
+    },
+    "rf_sensitivity": [
+      {
+        "rf": 0.05,
+        "sharpe": 0.5493363159468078,
+        "ann_log_return": 0.13313254946796838,
+        "no_trades": false
+      },
+      {
+        "rf": 0.065,
+        "sharpe": 0.5024651701248775,
+        "ann_log_return": 0.1396256223458074,
+        "no_trades": false
+      },
+      {
+        "rf": 0.08,
+        "sharpe": 0.45541043771167083,
+        "ann_log_return": 0.1460837996945201,
+        "no_trades": false
+      }
+    ],
+    "grid": [
+      {
+        "label": "ma_5_50",
+        "strategy": "ma(5,50)",
+        "sharpe": -0.21048627851885793,
+        "ann_log_return": 0.015990565513233947,
+        "status": "ok"
+      },
+      {
+        "label": "ma_5_100",
+        "strategy": "ma(5,100)",
+        "sharpe": -0.2939236199220497,
+        "ann_log_return": 0.00399790251068246,
+        "status": "ok"
+      },
+      {
+        "label": "ma_5_200",
+        "strategy": "ma(5,200)",
+        "sharpe": -0.09857856757019633,
+        "ann_log_return": 0.0380931980877207,
+        "status": "ok"
+      },
+      {
+        "label": "ma_10_50",
+        "strategy": "ma(10,50)",
+        "sharpe": -0.36389632986732207,
+        "ann_log_return": -0.007358742299626483,
+        "status": "ok"
+      },
+      {
+        "label": "ma_10_100",
+        "strategy": "ma(10,100)",
+        "sharpe": -0.15651069094921843,
+        "ann_log_return": 0.02597617331764647,
+        "status": "ok"
+      },
+      {
+        "label": "ma_10_200",
+        "strategy": "ma(10,200)",
+        "sharpe": 0.022346578158702637,
+        "ann_log_return": 0.05556215729276502,
+        "status": "ok"
+      },
+      {
+        "label": "ma_20_50",
+        "strategy": "ma(20,50)",
+        "sharpe": -0.29973511454534796,
+        "ann_log_return": 0.002102776487839989,
+        "status": "ok"
+      },
+      {
+        "label": "ma_20_100",
+        "strategy": "ma(20,100)",
+        "sharpe": -0.0542906515161717,
+        "ann_log_return": 0.04161181645768869,
+        "status": "ok"
+      },
+      {
+        "label": "ma_20_200",
+        "strategy": "ma(20,200)",
+        "sharpe": 0.033719920553702785,
+        "ann_log_return": 0.05735337491831754,
+        "status": "ok"
+      },
+      {
+        "label": "mom_top2",
+        "strategy": "mom12-1(top2)",
+        "sharpe": -0.04465033460891557,
+        "ann_log_return": 0.03687491489562928,
+        "status": "ok"
+      },
+      {
+        "label": "mom_top3",
+        "strategy": "mom12-1(top3)",
+        "sharpe": 0.16202537371421366,
+        "ann_log_return": 0.07804276252584678,
+        "status": "ok"
+      },
+      {
+        "label": "rsi_25_50",
+        "strategy": "rsi14(25,50)",
+        "sharpe": 0.07372557377576466,
+        "ann_log_return": 0.06543261018043565,
+        "status": "ok"
+      },
+      {
+        "label": "rsi_25_60",
+        "strategy": "rsi14(25,60)",
+        "sharpe": 0.15341955984002148,
+        "ann_log_return": 0.07661649634816572,
+        "status": "ok"
+      },
+      {
+        "label": "rsi_30_50",
+        "strategy": "rsi14(30,50)",
+        "sharpe": 0.2076553537171424,
+        "ann_log_return": 0.08549298028683743,
+        "status": "ok"
+      },
+      {
+        "label": "rsi_30_60",
+        "strategy": "rsi14(30,60)",
+        "sharpe": 0.5024651701248775,
+        "ann_log_return": 0.1396256223458074,
+        "status": "ok"
+      }
+    ]
+  },
+  "calendar": {
+    "n_dates": 3949,
+    "start": "2010-01-04",
+    "end": "2025-12-31",
+    "dropped_count": 0,
+    "dropped_dates": [],
+    "missing_by_date": {},
+    "index_symbol": "^NSEI",
+    "index_carried_forward_count": 20,
+    "index_carried_forward_dates": [
+      "2011-05-31",
+      "2011-07-14",
+      "2011-11-24",
+      "2011-12-26",
+      "2012-01-02",
+      "2012-05-21",
+      "2012-08-28",
+      "2013-01-01",
+      "2014-01-01",
+      "2014-02-17",
+      "2014-04-24",
+      "2014-10-15",
+      "2015-01-01",
+      "2015-04-15",
+      "2016-01-01",
+      "2016-08-12",
+      "2018-01-01",
+      "2019-01-01",
+      "2019-10-27",
+      "2020-11-14"
+    ]
+  }
+}
