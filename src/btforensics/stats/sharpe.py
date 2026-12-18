@@ -423,15 +423,19 @@ def n_eff_participation(
 def n_eff_equicorrelation(
     corr: NDArray[np.float64] | Sequence[Sequence[float]],
 ) -> float:
-    """Compute the equicorrelation effective number of trials from mean correlation.
+    """Implied number of independent trials from the average correlation.
 
-    Defined as ``N / (1 + (N - 1) * rho_bar)`` clipped to ``[1, N]``, where
-    ``rho_bar`` is the mean of the ``N * (N - 1)`` off-diagonal entries of ``corr``.
+    Defined as ``rho_bar + (1 - rho_bar) * M`` clipped to ``[1, M]``, where ``rho_bar``
+    is the equal-weighted mean of the ``M * (M - 1)`` off-diagonal entries of ``corr``:
+    a linear interpolation between M independent trials (rho_bar = 0) and a single trial
+    (rho_bar = 1). This is NOT the effective sample size of an average,
+    ``M / (1 + (M - 1) * rho_bar)``, which measures something else and is much smaller.
 
     Reference:
         Bailey, D. H., & Lopez de Prado, M. (2014). The Deflated Sharpe Ratio:
         Correcting for Selection Bias, Backtest Overfitting, and Non-Normality.
-        Journal of Portfolio Management, 40(5), 94-107.
+        Journal of Portfolio Management, 40(5), 94-107; Appendix A.3, Eq. (8) for the
+        equal-weighted average correlation and Eq. (9) for this interpolation.
 
     Args:
         corr: Symmetric ``N x N`` correlation matrix (dimensionless entries in
@@ -450,10 +454,7 @@ def n_eff_equicorrelation(
         return 1.0
     off_diag_sum = float(np.sum(sym) - np.trace(sym))
     rho_bar = off_diag_sum / float(n * (n - 1))
-    denom = 1.0 + float(n - 1) * rho_bar
-    if denom <= 0.0:
-        return float(n)
-    raw = float(n) / denom
+    raw = rho_bar + (1.0 - rho_bar) * float(n)
     return min(float(n), max(1.0, raw))
 
 

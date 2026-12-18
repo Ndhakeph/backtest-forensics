@@ -162,7 +162,10 @@ class TestClosedFormSpecialCases:
         n = 5
         mat: NDArray[np.float64] = np.full((n, n), rho, dtype=np.float64)
         np.fill_diagonal(mat, 1.0)
-        assert n_eff_equicorrelation(mat) == pytest.approx(n / (1.0 + (n - 1) * rho), rel=1e-12)
+        # Bailey and Lopez de Prado (2014), Appendix A.3, Eq. 9: N = rho + (1 - rho) * M,
+        # interpolating between M independent trials (rho = 0) and one trial (rho = 1).
+        assert n_eff_equicorrelation(mat) == pytest.approx(rho + (1.0 - rho) * n, rel=1e-12)
+        assert n_eff_equicorrelation(mat) == pytest.approx(3.0, rel=1e-12)
 
         neg_corr = np.array([[1.0, -0.5], [-0.5, 1.0]], dtype=np.float64)
         assert n_eff_equicorrelation(neg_corr) == pytest.approx(2.0, rel=1e-12)
