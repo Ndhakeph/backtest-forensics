@@ -488,6 +488,19 @@ def _serialize_intrabar(iv: intrabar.IntrabarInterval) -> dict[str, object]:
     }
 
 
+WATERFALL_CAPTIONS: dict[str, str] = {
+    "Audited": "reference",
+    "T3": "z-score leak",
+    "T5": "split leak",
+    "T6": "rf leak",
+    "X1": "gap stops",
+    "COSTS": "no fees",
+    "M1": "365-day year",
+    "Naive": "as reported",
+}
+"""Plain-English second line under each waterfall bar, so the codes read on their own."""
+
+
 def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str:
     """Render a plain ASCII SVG waterfall from audited to naive reported Sharpe."""
     title = html.escape(f"Shapley Waterfall: {winner_label} (reported Sharpe)", quote=True)
@@ -604,6 +617,12 @@ def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str
             f'  <text x="{cx:.1f}" y="{bottom + 22.0:.1f}" text-anchor="middle" '
             f'font-family="sans-serif" font-size="12" fill="#222222">{safe_label}</text>'
         )
+        caption = html.escape(WATERFALL_CAPTIONS.get(label, ""), quote=True)
+        if caption:
+            lines.append(
+                f'  <text x="{cx:.1f}" y="{bottom + 37.0:.1f}" text-anchor="middle" '
+                f'font-family="sans-serif" font-size="10" fill="#666666">{caption}</text>'
+            )
 
     lines.append(
         f'  <text x="{left:.1f}" y="{height - 12}" font-family="sans-serif" '
