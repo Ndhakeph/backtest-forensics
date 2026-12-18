@@ -20,6 +20,7 @@ from btforensics.data.loader import (
     sha256,
     split_factor_after,
 )
+from btforensics.data.market import CLOSE_MIN
 from btforensics.engine.fixtures import fixture_split
 from btforensics.mutants.catalogue import vendor_adjusted
 
@@ -111,6 +112,28 @@ def test_load_builds_market_with_split_action_and_index_as_aux(tmp_path: Path) -
     assert m.actions[0].kind == "split" and m.actions[0].ex_index == 2
     assert m.actions[0].announce_index == 1
     assert m.aux[0].name == "index_close" and m.aux[0].values == (2e4, 2e4, 2e4)
+
+
+def test_a_gap_in_the_index_never_drops_a_traded_day(tmp_path: Path) -> None:
+    # Yahoo's ^NSEI misses days the stocks traded (HDFCBANK's 5:1 split day among them).
+    # The index is not traded, so it must not set the calendar: the gap carries the last
+    # index print forward, stamped with the time it really printed.
+    days = [r.day for r in _vendor_rows()]
+    index = (Row(days[0], 1e4, 1e4, 1e4, 1e4, 0.0), Row(days[2], 3e4, 3e4, 3e4, 3e4, 0.0))
+    path = _write(tmp_path, {"AAA": _raw_rows(), "^NSEI": index}, [SPLIT])
+    m = load(path)
+    assert m.dates == tuple(days)
+    assert m.actions[0].ex_index == 2
+    assert m.aux[0].values == (1e4, 1e4, 3e4)
+    assert m.aux[0].known_at == ((0, CLOSE_MIN), (0, CLOSE_MIN), (2, CLOSE_MIN))
+
+
+def test_an_index_that_starts_after_the_stocks_is_rejected(tmp_path: Path) -> None:
+    days = [r.day for r in _vendor_rows()]
+    index = tuple(Row(d, 1e4, 1e4, 1e4, 1e4, 0.0) for d in days[1:])
+    path = _write(tmp_path, {"AAA": _raw_rows(), "^NSEI": index}, [SPLIT])
+    with pytest.raises(DataError, match="index"):
+        load(path)
 
 
 def test_load_rejects_a_tampered_file(tmp_path: Path) -> None:

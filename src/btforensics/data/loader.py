@@ -11,7 +11,7 @@ SHA-256 per file. This module is stdlib only and does three things:
    split-adjusted the same way and are scaled back alike.
 2. `load`: verify every file's SHA-256 against the manifest, then build a Market on the
    dates every traded symbol shares. The index is not traded: it is kept as an auxiliary
-   series so it cannot be bought.
+   series so it cannot be bought, and its gaps never remove a trading day.
 3. `check_raw`: a raw series must jump at every split (close before the ex-date over open
    on it close to the split ratio). A vendor-adjusted series does not jump. This is the
    loader check that catches catalogue row K1, which no black-box probe can see.
@@ -146,9 +146,9 @@ def load(manifest_path: Path) -> Market:
     series = {
         s: read_rows(root / files_for(manifest, s)) for s in [*traded, *([index] if index else [])]
     }
-    common = sorted(set.intersection(*(set(r.day for r in rows) for rows in series.values())))
+    common = sorted(set.intersection(*(set(r.day for r in series[s]) for s in traded)))
     if len(common) < 2:
-        raise DataError("fewer than 2 dates shared by every symbol")
+        raise DataError("fewer than 2 dates shared by every traded symbol")
     dates = tuple(common)
     pos = {d: i for i, d in enumerate(dates)}
     bars = []
@@ -179,14 +179,22 @@ def load(manifest_path: Path) -> Market:
             raise DataError(f"unknown action kind {a.kind!r} for {a.symbol}")
     aux: tuple[AuxSeries, ...] = ()
     if index:
+        # The index is never traded, so its gaps (Yahoo's ^NSEI misses days the stocks
+        # traded) must not drop a trading day: carry the last print forward with the time
+        # it really printed, so no bar sees an index value before it existed.
         by_day = {r.day: r for r in series[index]}
-        aux = (
-            AuxSeries(
-                "index_close",
-                tuple(by_day[d].close for d in dates),
-                tuple((pos[d], CLOSE_MIN) for d in dates),
-            ),
-        )
+        if dates[0] not in by_day:
+            raise DataError(f"index {index} has no print on the first trading day {dates[0]}")
+        values: list[float] = []
+        stamps: list[tuple[int, int]] = []
+        for d in dates:
+            if d in by_day:
+                values.append(by_day[d].close)
+                stamps.append((pos[d], CLOSE_MIN))
+            else:
+                values.append(values[-1])
+                stamps.append(stamps[-1])
+        aux = (AuxSeries("index_close", tuple(values), tuple(stamps)),)
     market = Market(
         dates=dates, symbols=tuple(traded), bars=tuple(bars), actions=tuple(actions), aux=aux
     )
