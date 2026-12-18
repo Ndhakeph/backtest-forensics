@@ -18,4 +18,9 @@ check: lint types test
 	uv run python scripts/check_provenance.py --history
 
 reproduce:
-	@echo "reproduce: available from G4 (needs locally fetched data)"; exit 1
+	uv run --extra fetch python scripts/fetch_data.py --out .refetch
+	uv run python scripts/same_data.py data/manifest.json .refetch/manifest.json
+	mkdir -p data/raw && cp .refetch/raw/* data/raw/
+	uv run btf mutants --r 32 --seed 0
+	uv run btf casestudy --manifest data/manifest.json --out reports/case-study --commit $$(git rev-parse --short HEAD)
+	git diff --stat -- reports/

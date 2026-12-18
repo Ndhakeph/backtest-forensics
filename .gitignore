@@ -32,3 +32,4 @@ htmlcov/
 node_modules/
 .next/
 .DS_Store
+.refetch/

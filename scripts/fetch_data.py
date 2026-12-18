@@ -22,7 +22,7 @@ import json
 import shutil
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from btforensics.data.loader import Action, Row, raw_dividend, reconstruct_raw, sha256
@@ -72,6 +72,18 @@ def fetch(symbol: str, start: str, end: str) -> tuple[tuple[Row, ...], list[Acti
     return tuple(rows), actions
 
 
+def later_splits(symbol: str, end: date) -> list[Action]:
+    """Splits on or after ``end`` (exclusive end of the request), from the full history."""
+    import yfinance as yf  # optional dependency, imported only here
+
+    out: list[Action] = []
+    for ts, ratio in yf.Ticker(symbol).splits.items():
+        day = ts.date()
+        if day >= end and float(ratio):
+            out.append(Action(symbol, "split", day, float(ratio)))
+    return out
+
+
 def write_rows(path: Path, rows: tuple[Row, ...]) -> None:
     with path.open("w", newline="") as fh:
         w = csv.writer(fh)
@@ -106,9 +118,15 @@ def main(argv: list[str] | None = None) -> int:
     for symbol in (*SYMBOLS, INDEX):
         vendor_rows, vendor_actions = fetch(symbol, args.start, args.end)
         splits = [a for a in vendor_actions if a.kind == "split"]
-        rows = reconstruct_raw(vendor_rows, splits)
+        # Yahoo adjusts history for splits AFTER the requested end too, which the bounded
+        # request never reports; undo those as well, or the "raw" series would stay
+        # adjusted by them with no split in range for the loader's jump check to catch.
+        later = later_splits(symbol, date.fromisoformat(args.end))
+        rows = reconstruct_raw(vendor_rows, [*splits, *later])
         all_actions += splits
-        all_actions += [raw_dividend(a, splits) for a in vendor_actions if a.kind == "dividend"]
+        all_actions += [
+            raw_dividend(a, [*splits, *later]) for a in vendor_actions if a.kind == "dividend"
+        ]
         name = f"raw/{symbol.replace('^', '_')}.csv"
         write_rows(stage / name, rows)
         by_symbol[symbol] = name
@@ -117,7 +135,8 @@ def main(argv: list[str] | None = None) -> int:
             "first": rows[0].day.isoformat(),
             "last": rows[-1].day.isoformat(),
         }
-        print(f"{symbol}: {len(rows)} rows, {len(splits)} splits")
+        later_note = f", {len(later)} later splits undone" if later else ""
+        print(f"{symbol}: {len(rows)} rows, {len(splits)} splits{later_note}")
 
     with (stage / "raw/actions.csv").open("w", newline="") as fh:
         w = csv.writer(fh)
