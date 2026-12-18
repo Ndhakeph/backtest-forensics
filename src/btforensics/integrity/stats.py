@@ -40,6 +40,8 @@ def clopper_pearson(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
         lo, hi = 0.0, 1.0
         for _ in range(_BISECTIONS):
             mid = 0.5 * (lo + hi)
+            if mid in (lo, hi):
+                break
             lo, hi = (mid, hi) if upper_tail(mid, j) < target else (lo, mid)
         return 0.5 * (lo + hi)
 
