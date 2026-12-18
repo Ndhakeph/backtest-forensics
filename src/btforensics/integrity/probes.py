@@ -116,6 +116,7 @@ class Item:
     bar: int
     inputs: frozenset[str]
     key: tuple[object, ...]
+    rule: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,8 +137,8 @@ def _fill_item(bar: int, rule: str, declared: Instant, key: tuple[object, ...]) 
     """A fill timed and scoped by ``FILL_RULES``; an unknown rule keeps its stamp, reads nothing."""
     entry = FILL_RULES.get(rule)
     if entry is None:
-        return Item(declared, bar, frozenset(), key)
-    return Item((bar, entry[0]), bar, entry[1], key)
+        return Item(declared, bar, frozenset(), key, rule)
+    return Item((bar, entry[0]), bar, entry[1], key, rule)
 
 
 def canonical(rec: RunRecord) -> Canon:
@@ -411,27 +412,65 @@ def _fills_not_reading(
     return [i for i in _upto(items, tau) if not (i.bar == t and i.inputs & fields)]
 
 
+def _forbidden_groups() -> tuple[tuple[frozenset[str], frozenset[str]], ...]:
+    """Distinct non-empty U_r sets for non-open fill rules, paired with the rules sharing U_r."""
+    groups: dict[frozenset[str], set[str]] = {}
+    for rule, (minute, allowed) in FILL_RULES.items():
+        if rule == "open":
+            continue
+        forbidden = frozenset(f for f in FIELDS if PRINT_MIN[f] >= minute) - allowed
+        if forbidden:
+            groups.setdefault(forbidden, set()).add(rule)
+    return tuple(
+        (forbidden, frozenset(rules))
+        for forbidden, rules in sorted(groups.items(), key=lambda kv: sorted(kv[0]))
+    )
+
+
+_RULE_FORBIDDEN: tuple[tuple[frozenset[str], frozenset[str]], ...] = _forbidden_groups()
+
+
+def _bar_rule_fills(items: Sequence[Item], t: int, rules: frozenset[str]) -> list[Item]:
+    """Fills at bar ``t`` whose fill rule belongs to ``rules``."""
+    return [i for i in items if i.bar == t and i.rule in rules]
+
+
 def _samebar(
     backtest: Backtest, market: Market, base: Canon, ff: int, rng: random.Random
 ) -> _Tally:
-    """Same-bar fields, per execution instant tau at a random bar t.
+    """Same-bar fields at a random bar t drawn from [ff, n - 1].
 
-    S is the set of bar-t fields that print at or after tau. Two perturbations per tau:
-    (a) S minus open: decisions up to tau and fills up to tau must not move, except fills
-    whose rule may read a perturbed field; (b) all of S, open included: decisions up to tau
-    must not move. Example at tau = (t, 09:15): S is every field; (a) moves high, low,
-    close and volume, so an open fill sized from volume[t] (X5) changes and fails; (b)
-    also moves open[t], which an open fill may read but a decision executing then may not.
+    For a fill of rule r executing at minute m on bar t, the forbidden fields are
+    ``U_r = {f : PRINT_MIN[f] >= m} - FILL_RULES[r].inputs``:
+
+    - open (09:15): {high, low, close, volume}  (enforced by (a))
+    - stop, target (09:15): {close, volume}     (enforced by (c))
+    - close (15:30): {high, low, volume}        (enforced by (c))
+
+    Three perturbations per sampled bar t:
+    (a) per execution instant tau at t, S minus open (where S is the set of bar-t fields
+    printing at or after tau): decisions up to tau and fills up to tau not reading any
+    perturbed field must not move;
+    (b) per tau, all of S (open included): decisions up to tau must not move;
+    (c) for each distinct non-empty U_r over non-open rules in ``FILL_RULES``, perturb
+    exactly U_r at a bar t_c drawn uniformly from the baseline's bars that carry a fill of
+    those rules (t when there are none) and compare bar-t_c fills of the rules sharing U_r
+    (fills that appear or vanish count).
+
+    An exception on one perturbation is counted under ``errors`` without discarding hits
+    recorded by other perturbations on the same bar.
     """
     tally = _Tally()
-    t = rng.randint(ff + 1, len(market) - 1)
+    t = rng.randint(ff, len(market) - 1)
     taus = sorted(
         {i.time for i in base.decisions if i.time[0] == t}
         | {i.time for i in base.fills if i.time[0] == t}
     )
     live = False
+    succeeded = 0
     hits_a: list[int | None] = []
     hits_b: list[int | None] = []
+    hits_c: list[int | None] = []
     for tau in taus:
         s_fields = frozenset(f for f in FIELDS if PRINT_MIN[f] >= tau[1])
         a_fields = s_fields - {"open"}
@@ -440,32 +479,62 @@ def _samebar(
             pa = _attempt(backtest, perturb_samebar(market, t, a_fields, rng))
             if isinstance(pa, str):
                 tally.error(pa)
-                return tally
-            live = live or pa.full != base.full
-            hits_a.append(
-                _earliest(
-                    first_diff(_upto(base.decisions, tau), _upto(pa.decisions, tau)),
-                    first_diff(
-                        _fills_not_reading(base.fills, tau, t, a_fields),
-                        _fills_not_reading(pa.fills, tau, t, a_fields),
-                    ),
+            else:
+                succeeded += 1
+                live = live or pa.full != base.full
+                hits_a.append(
+                    _earliest(
+                        first_diff(_upto(base.decisions, tau), _upto(pa.decisions, tau)),
+                        first_diff(
+                            _fills_not_reading(base.fills, tau, t, a_fields),
+                            _fills_not_reading(pa.fills, tau, t, a_fields),
+                        ),
+                    )
                 )
-            )
         if not s_fields:
             continue
-        if s_fields == a_fields and isinstance(pa, Canon):
+        if s_fields == a_fields:
+            if not isinstance(pa, Canon):
+                continue
             pb = pa  # at the close, S has no open, so (a) and (b) perturb the same set
         else:
             got = _attempt(backtest, perturb_samebar(market, t, s_fields, rng))
             if isinstance(got, str):
                 tally.error(got)
-                return tally
+                continue
             pb = got
+            succeeded += 1
             live = live or pb.full != base.full
         hits_b.append(first_diff(_upto(base.decisions, tau), _upto(pb.decisions, tau)))
-    first_a, first_b = _earliest(*hits_a), _earliest(*hits_b)
-    kind = "b" if first_a is None and first_b is not None else "a"
-    tally.outcome(kind, live, _earliest(first_a, first_b))
+    for u_fields, rules in _RULE_FORBIDDEN:
+        # Fill-anchored: a stop or close fill can only betray an undeclared read on a bar
+        # where that rule fills, and such bars are rare (a stop touch), so a uniform t
+        # almost never lands on one. Draw t_c uniformly from the baseline's bars carrying
+        # a fill of these rules (falling back to t when there are none); each sample is
+        # still an iid draw from a stated set, so the interval stays valid.
+        anchors = sorted({i.time[0] for i in base.fills if i.rule in rules})
+        t_c = anchors[rng.randrange(len(anchors))] if anchors else t
+        pc = _attempt(backtest, perturb_samebar(market, t_c, u_fields, rng))
+        if isinstance(pc, str):
+            tally.error(pc)
+        else:
+            succeeded += 1
+            live = live or pc.full != base.full
+            hits_c.append(
+                first_diff(
+                    _bar_rule_fills(base.fills, t_c, rules),
+                    _bar_rule_fills(pc.fills, t_c, rules),
+                )
+            )
+    if succeeded > 0:
+        first_a, first_b, first_c = _earliest(*hits_a), _earliest(*hits_b), _earliest(*hits_c)
+        if first_a is None and first_b is not None:
+            kind = "b"
+        elif first_a is None and first_c is not None:
+            kind = "c"
+        else:
+            kind = "a"
+        tally.outcome(kind, live, _earliest(first_a, first_b, first_c))
     return tally
 
 
@@ -536,8 +605,8 @@ def run_probes(
         if absent.get(probe, False):
             results.append(probe_result(probe, 0, 0, 0, 0, None, "data class absent", True))
             continue
-        # Suffix cuts come from [ff, n-2] and same-bar draws from [ff+1, n-1]: both are
-        # empty when the baseline never fills before its last bar.
+        # Suffix cuts come from [ff, n-2] and same-bar draws from [ff, n-1]; if the baseline
+        # never fills before its last bar, suffix cuts are empty.
         if ff is None or ff > n - 2:
             results.append(probe_result(probe, 0, 0, 0, 0, None, "no baseline fill before the end"))
             continue
