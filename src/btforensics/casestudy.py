@@ -71,6 +71,7 @@ BOOTSTRAP_REPLICATES: int = 2000
 MIN_TRL_ALPHA: float = 0.05
 VERDICT_EDGE: str = "evidence of edge after costs"
 VERDICT_NO_EDGE: str = "no evidence of edge after costs"
+VERDICT_NOT_COMPUTABLE: str = "not computable"
 
 AUDITED: ExecutionConfig = ExecutionConfig(stop_pct=0.05, target_pct=0.10)
 AUDITED_COSTS: IndiaDelivery = IndiaDelivery()
@@ -179,15 +180,19 @@ def naive_setup(strategy: Strategy, initial_cash: float = 1_000_000.0) -> Setup:
 
 
 def verdict_for(dsr_value: float | None, pbo_s10: float | None) -> str:
-    """Apply the pre-registered thresholds: DSR > 0.95 and PBO(S=10) < 0.5."""
+    """Apply the pre-registered thresholds: DSR > 0.95 and PBO(S=10) < 0.5.
+
+    A threshold that could not be evaluated gives "not computable", never a silent
+    "no evidence": a missing number is not evidence either way.
+    """
     if (
-        dsr_value is not None
-        and pbo_s10 is not None
-        and math.isfinite(dsr_value)
-        and math.isfinite(pbo_s10)
-        and dsr_value > DSR_THRESHOLD
-        and pbo_s10 < PBO_THRESHOLD
+        dsr_value is None
+        or pbo_s10 is None
+        or not math.isfinite(dsr_value)
+        or not math.isfinite(pbo_s10)
     ):
+        return VERDICT_NOT_COMPUTABLE
+    if dsr_value > DSR_THRESHOLD and pbo_s10 < PBO_THRESHOLD:
         return VERDICT_EDGE
     return VERDICT_NO_EDGE
 
@@ -728,9 +733,7 @@ def _render_report(
     assert isinstance(naive_grid, list)
     for row in naive_grid:
         assert isinstance(row, dict)
-        lines.append(
-            f"| {row['label']} | {row['strategy']} | {_fmt_opt(row['reported_sharpe'])} |"
-        )
+        lines.append(f"| {row['label']} | {row['strategy']} | {_fmt_opt(row['reported_sharpe'])} |")
 
     failing_list = sorted(cert.failing())
     failing_txt = ", ".join(failing_list) if failing_list else "none"
@@ -776,8 +779,7 @@ def _render_report(
         [
             "## Audited metrics and sensitivities",
             "",
-            "- Survivorship note: all audited returns below remain biased upward "
-            "by survivorship.",
+            "- Survivorship note: all audited returns below remain biased upward by survivorship.",
             f"- Selected winner: `{audited['winner']}` "
             f"({'no trades' if audited['no_trades'] else 'active'})",
             f"- Annualised Sharpe (sample): {_fmt_opt(audited['sharpe'])}",
@@ -1045,7 +1047,9 @@ def run(
         periods_per_year=ANN_TRUE,
     )
 
-    pbo_map = _pbo_grid(excess_cols, active_mask)
+    # The preregistration fixes PBO over all 15 audited series; a variant that never
+    # trades is a legitimate trial (Sharpe 0 in every split), not one to drop.
+    pbo_map = _pbo_grid(excess_cols, [True] * len(excess_cols))
     pbo_s10_raw = pbo_map[str(PBO_S_PRIMARY)]["pbo"]
     pbo_s10 = float(pbo_s10_raw) if isinstance(pbo_s10_raw, float) else None
 

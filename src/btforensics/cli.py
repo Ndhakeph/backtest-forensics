@@ -128,7 +128,7 @@ def _run_casestudy(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
     computable = isinstance(attr, dict) and bool(attr.get("computable", False))
     verdict = payload.get("verdict")
     print(f"btf casestudy: verdict={verdict!r}; wrote {args.out}")
-    return 0 if computable else 1
+    return 0 if computable and verdict != "not computable" else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:

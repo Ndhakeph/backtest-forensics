@@ -234,7 +234,11 @@ def test_run_on_synthetic_manifest_produces_three_files(tmp_path: Path) -> None:
     for key in ("verdict", "naive", "certificate", "attribution", "audited", "calendar", "inputs"):
         assert key in loaded
 
-    assert loaded["verdict"] in (casestudy.VERDICT_EDGE, casestudy.VERDICT_NO_EDGE)
+    assert loaded["verdict"] in (
+        casestudy.VERDICT_EDGE,
+        casestudy.VERDICT_NO_EDGE,
+        casestudy.VERDICT_NOT_COMPUTABLE,
+    )
     assert loaded["inputs"]["manifest_sha256"] == sha256(manifest)
     assert loaded["inputs"]["commit"] == "deadbeef"
     assert loaded["calendar"]["dropped_count"] == 1
@@ -266,9 +270,7 @@ def test_run_on_synthetic_manifest_produces_three_files(tmp_path: Path) -> None:
         assert factor.name in svg
 
 
-def test_cli_missing_manifest_exits_two(
-    capsys: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
+def test_cli_missing_manifest_exits_two(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     missing = tmp_path / "no-such-manifest.json"
     out_dir = tmp_path / "out"
     code = main(["casestudy", "--manifest", str(missing), "--out", str(out_dir)])
@@ -344,8 +346,8 @@ def test_verdict_thresholds_and_edge_cases() -> None:
     assert casestudy.verdict_for(0.9501, 0.4999) == casestudy.VERDICT_EDGE
     assert casestudy.verdict_for(0.95, 0.49) == casestudy.VERDICT_NO_EDGE
     assert casestudy.verdict_for(0.99, 0.50) == casestudy.VERDICT_NO_EDGE
-    assert casestudy.verdict_for(0.99, None) == casestudy.VERDICT_NO_EDGE
-    assert casestudy.verdict_for(None, 0.1) == casestudy.VERDICT_NO_EDGE
+    assert casestudy.verdict_for(0.99, None) == casestudy.VERDICT_NOT_COMPUTABLE
+    assert casestudy.verdict_for(None, 0.1) == casestudy.VERDICT_NOT_COMPUTABLE
 
     zeros = np.zeros(50, dtype=np.float64)
     assert casestudy._audited_sharpe(zeros) == (0.0, 0.0, True)
