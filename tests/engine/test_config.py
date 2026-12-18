@@ -21,6 +21,7 @@ def test_config_defaults_are_the_reference() -> None:
     assert cfg.clamp_cash_at_zero is False
     assert cfg.position_from_ordered_qty is False
     assert cfg.stop_fill == "gap_aware"
+    assert cfg.stop_trigger == "intrabar"
     assert cfg.participation == 0.10
     assert cfg.cap_volume == "trailing20"
     assert cfg.adjustment == "forward_causal"
@@ -34,6 +35,9 @@ def test_config_defaults_are_the_reference() -> None:
     assert cfg.cash_yield is True
     assert cfg.stop_pct is None
     assert cfg.target_pct is None
+    assert cfg.mark_at == "close"
+    assert cfg.sharpe_ddof == 0
+    assert cfg.dd_peak == "first_equity"
 
 
 def test_config_is_frozen_and_hashable() -> None:
@@ -49,12 +53,17 @@ def test_config_is_frozen_and_hashable() -> None:
         {"fill_timing": "tomorrow"},
         {"fill_price": "best"},
         {"stop_fill": "never"},
+        {"stop_trigger": "open"},
         {"cap_volume": "none"},
         {"adjustment": "vendor"},
         {"fill_series": "both"},
         {"window": "left"},
         {"zscore": "rolling"},
         {"rf_from": "never"},
+        {"mark_at": "low"},
+        {"sharpe_ddof": 2},
+        {"sharpe_ddof": True},
+        {"dd_peak": "zero"},
         {"slippage_bps": -1.0},
         {"slippage_bps": float("nan")},
         {"participation": 0.0},

@@ -65,7 +65,7 @@ def _payload(rows: Sequence[Row], s: Summary, r: int, seed: int) -> dict[str, ob
         "summary": {
             "planted": s.planted,
             "caught": s.caught,
-            "ci": list(s.ci) if s.ci is not None else None,
+            "reviewer_found": list(s.reviewer_found),
             "ablation": [
                 {
                     "family": a.family,

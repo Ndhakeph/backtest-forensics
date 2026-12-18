@@ -300,3 +300,16 @@ def test_certificate_is_deterministic_per_seed() -> None:
     b = certify(backtest, fixture_gbm(), r=4, seed=3)
     assert a == b
     assert a.seed == 3 and a.r == 4
+
+
+def test_reviewer_defects_and_metric_convention_controls() -> None:
+    r1 = cert((("fill_timing", "next_close"), ("cap_volume", "same_bar")), "gbm", 5e9, 32)
+    assert r1.verdict == "FAIL" and r1.failing() == {"F-samebar"}, _show(r1)
+    r2 = cert((*STOPS, ("stop_trigger", "close_confirmed")), "stops", 1e6, 32)
+    assert r2.verdict == "FAIL" and r2.failing() == {"F-samebar"}, _show(r2)
+    r4 = cert((("mark_at", "high"),), "gbm", 1e6, R_TABLE)
+    assert r4.verdict == "FAIL" and r4.failing() == {"L-equity"}, _show(r4)
+    c4 = cert((("sharpe_ddof", 1),), "gbm", 1e6, R_TABLE)
+    assert c4.verdict == "PASS", _show(c4)
+    c5 = cert((("dd_peak", "initial_cash"),), "gbm", 1e6, R_TABLE)
+    assert c5.verdict == "PASS", _show(c5)
