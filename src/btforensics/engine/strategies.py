@@ -83,7 +83,7 @@ def _rsi_value(avg_gain: float, avg_loss: float) -> float:
     if not (math.isfinite(avg_gain) and math.isfinite(avg_loss)):
         return math.nan
     if avg_loss == 0.0:
-        return 100.0
+        return 50.0 if avg_gain == 0.0 else 100.0
     return 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
 
 
