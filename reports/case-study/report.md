@@ -1,7 +1,7 @@
 # Case Study Report: Naive vs Audited Backtest
 
 - Manifest: `data/manifest.json` (SHA-256: `f0fc4a41ab5485dd043be42c5f6fd0274a729af007b4256a5aca5436c564b212`)
-- Commit: `6583e52`
+- Commit: `5a6f686`
 - Range: 2010-01-04 to 2025-12-31 (3949 trading days)
 - Grid size: N = 15 declared variants; certifier r = 32, seed = 0; baseline rf = 6.50%
 

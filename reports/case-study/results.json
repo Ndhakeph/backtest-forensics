@@ -2,7 +2,7 @@
   "inputs": {
     "manifest_path": "data/manifest.json",
     "manifest_sha256": "f0fc4a41ab5485dd043be42c5f6fd0274a729af007b4256a5aca5436c564b212",
-    "commit": "6583e52",
+    "commit": "5a6f686",
     "r": 32,
     "seed": 0,
     "rf": 0.065,
