@@ -1,12 +1,14 @@
-"""``btf``: the command line. ``btf mutants`` runs the catalogue and exits 1 on any mismatch."""
+"""``btf``: the command line. Supports ``mutants`` and ``casestudy`` subcommands."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from btforensics.data.loader import DataError
 from btforensics.mutants import catalogue
 from btforensics.mutants.runner import Row, Summary, render, run_catalogue, summary
 
@@ -30,6 +32,23 @@ def _parser() -> argparse.ArgumentParser:
     mutants.add_argument("--seed", type=int, default=0)
     mutants.add_argument("--only", help="comma-separated ids, e.g. T4,X4")
     mutants.add_argument("--json", type=Path, help="also write rows and summary as JSON")
+
+    cs = sub.add_parser("casestudy", help="run the pre-registered NSE case study")
+    cs.add_argument(
+        "--manifest",
+        type=Path,
+        default=Path("data/manifest.json"),
+        help="path to data manifest JSON (default: data/manifest.json)",
+    )
+    cs.add_argument(
+        "--out",
+        type=Path,
+        default=Path("reports/case-study"),
+        help="output directory for results.json, report.md and waterfall.svg",
+    )
+    cs.add_argument("--r", type=int, default=32, help="samples per certifier probe (default 32)")
+    cs.add_argument("--seed", type=int, default=0, help="random seed (default 0)")
+    cs.add_argument("--commit", type=str, default=None, help="git commit hash to record")
     return parser
 
 
@@ -84,9 +103,39 @@ def _payload(rows: Sequence[Row], s: Summary, r: int, seed: int) -> dict[str, ob
     }
 
 
+def _run_casestudy(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.r < 1:
+        parser.error(f"--r must be at least 1, got {args.r}")
+    manifest: Path = args.manifest
+    if not manifest.is_file():
+        print(f"btf casestudy: manifest not found: {manifest}", file=sys.stderr)
+        return 2
+    from btforensics.casestudy import run as run_casestudy
+
+    try:
+        payload = run_casestudy(
+            manifest,
+            args.out,
+            r=args.r,
+            seed=args.seed,
+            commit=args.commit,
+        )
+    except (DataError, FileNotFoundError) as exc:
+        msg = " ".join(str(exc).splitlines())
+        print(f"btf casestudy: {msg}", file=sys.stderr)
+        return 2
+    attr = payload.get("attribution")
+    computable = isinstance(attr, dict) and bool(attr.get("computable", False))
+    verdict = payload.get("verdict")
+    print(f"btf casestudy: verdict={verdict!r}; wrote {args.out}")
+    return 0 if computable else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.command == "casestudy":
+        return _run_casestudy(args, parser)
     only = [i.strip() for i in args.only.split(",") if i.strip()] if args.only else None
     if only is not None:
         unknown = sorted(set(only) - {m.id for m in catalogue.CATALOGUE})
