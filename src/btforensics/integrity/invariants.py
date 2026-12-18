@@ -8,11 +8,14 @@ market's raw bars), then compares. Tolerance: |a - b| <= 1e-6 + 1e-9 * max(|a|, 
 - L4-range: every fill price lies inside its raw bar, widened by the slippage.
 - L5-position: positions equal the cumulative signed fill quantity, splits applied.
 - L6-adverse: slippage never favours the trader.
+- L-equity: equity at every row equals cash plus positions marked at close[bar].
 - M-recompute: reported metrics match a recomputation from ledger equity with the true
-  annualisation factor and the published risk-free rate.
+  annualisation factor and the published risk-free rate (accepting ddof 0 or 1 for Sharpe
+  and equity[0] or initial_cash as the starting drawdown peak, which are conventions, not
+  defects).
 - D-declared: every fill declares the execution instant and inputs that the certifier's
-  own ``FILL_RULES`` table gives its rule, so a fill cannot excuse itself from the
-  fill-time rule by claiming to read more, or to execute later, than its rule allows.
+  own ``FILL_RULES`` table gives its rule, and every open or close fill is backed by a
+  decision for that symbol at or before the fill's execution time.
 
 An invariant with nothing to check is NO-EVIDENCE.
 """
@@ -26,7 +29,7 @@ from collections.abc import Sequence
 from datetime import date
 from itertools import accumulate, pairwise
 
-from btforensics.data import CLOSE_MIN, Market
+from btforensics.data import CLOSE_MIN, Instant, Market
 from btforensics.engine.record import METRIC_KEYS, RunRecord
 from btforensics.integrity.probes import FILL_RULES, ProbeResult, probe_result
 
@@ -36,6 +39,7 @@ INVARIANTS = (
     "L4-range",
     "L5-position",
     "L6-adverse",
+    "L-equity",
     "M-recompute",
     "D-declared",
 )
@@ -164,10 +168,33 @@ def _adverse(rec: RunRecord) -> ProbeResult:
     return _summary("L6-adverse", len(rec.fills), bad, detail)
 
 
+def _equity(rec: RunRecord, market: Market) -> ProbeResult:
+    detail = ""
+    bad: list[int] = []
+    for row in sorted(rec.ledger, key=lambda r: r.bar):
+        if 0 <= row.bar < len(market) and all(s in market.symbols for s, _ in row.positions):
+            holdings = sum(qty * market.bars_of(s).close[row.bar] for s, qty in row.positions)
+            expected = row.cash + holdings
+            ok = _close(expected, row.equity)
+        else:
+            expected = math.nan
+            ok = False
+        if not ok:
+            if not bad:
+                detail = f"bar {row.bar}: ledger {row.equity!r}, mark gives {expected!r}"
+            bad.append(row.bar)
+    return _summary("L-equity", len(rec.ledger), bad, detail)
+
+
 def _declared(rec: RunRecord) -> ProbeResult:
     detail = ""
     bad: list[int] = []
     held_at_close = {row.bar: dict(row.positions) for row in rec.ledger}
+    earliest_decision: dict[str, Instant] = {}
+    for d in rec.decisions:
+        prev = earliest_decision.get(d.symbol)
+        if prev is None or d.exec_time < prev:
+            earliest_decision[d.symbol] = d.exec_time
     for f in rec.fills:
         entry = FILL_RULES.get(f.rule)
         matches = entry is not None and (f.exec_time, frozenset(f.inputs)) == (
@@ -179,7 +206,11 @@ def _declared(rec: RunRecord) -> ProbeResult:
         is_exit = f.rule not in ("stop", "target") or (
             f.side == -1 and held_at_close.get(f.bar, {}).get(f.symbol, 0) == 0
         )
-        if matches and is_exit:
+        first_dec = earliest_decision.get(f.symbol)
+        has_decision = f.rule not in ("open", "close") or (
+            first_dec is not None and first_dec <= f.exec_time
+        )
+        if matches and is_exit and has_decision:
             continue
         if not bad:
             if not matches:
@@ -190,10 +221,15 @@ def _declared(rec: RunRecord) -> ProbeResult:
                     f"{f.symbol} bar {f.bar} {f.rule} declares {f.exec_time} reading "
                     f"{sorted(f.inputs)}; the table allows {allowed}"
                 )
-            else:
+            elif not is_exit:
                 detail = (
                     f"{f.symbol} bar {f.bar} {f.rule} is not a full exit "
                     f"(side {f.side}, position after the bar is not zero)"
+                )
+            else:
+                detail = (
+                    f"{f.symbol} bar {f.bar} {f.rule} at {f.exec_time} has no decision "
+                    f"for {f.symbol} at or before {f.exec_time}"
                 )
         bad.append(f.bar)
     return _summary("D-declared", len(rec.fills), bad, detail)
@@ -226,21 +262,29 @@ def published_rf(market: Market) -> tuple[float, ...] | None:
     return tuple(out)
 
 
-def _sharpe(x: Sequence[float], ann: float) -> float | None:
-    """Annualised mean over population sd, two passes with exact sums. NaN if any x is not
-    finite; None (undefined) when the sd is at most ``SD_FLOOR``, since a Sharpe ratio of
-    rounding noise (an all-cash book earning exactly the rate) means nothing."""
+def _sharpe(x: Sequence[float], ann: float, *, ddof: int = 0) -> float | None:
+    """Annualised mean over sd (population if ddof=0, sample if ddof=1), two passes with
+    exact sums. NaN if any x is not finite; None (undefined) when len(x) <= ddof or the
+    sd is at most ``SD_FLOOR``, since a Sharpe ratio of rounding noise (an all-cash book
+    earning exactly the rate) means nothing."""
     if not all(math.isfinite(xi) for xi in x):
         return math.nan
-    mean = math.fsum(x) / len(x)
-    sd = math.sqrt(math.fsum((xi - mean) ** 2 for xi in x) / len(x))
+    n = len(x)
+    if n <= ddof:
+        return None
+    mean = math.fsum(x) / n
+    sd = math.sqrt(math.fsum((xi - mean) ** 2 for xi in x) / (n - ddof))
     return mean / sd * math.sqrt(ann) if sd > SD_FLOOR else None
 
 
-def _max_drawdown(equity: Sequence[float]) -> float:
-    """Largest 1 - equity / running peak, the peak starting at the first row; rows where the
-    ratio is undefined (NaN, or a peak <= 0) are skipped, and no fall at all is 0."""
-    peaks = accumulate(equity, max)
+def _max_drawdown(equity: Sequence[float], initial_peak: float | None = None) -> float:
+    """Largest 1 - equity / running peak; rows where the ratio is undefined (NaN, or a
+    peak <= 0) are skipped, and no fall at all is 0. When ``initial_peak`` is given, the
+    running peak starts at ``initial_peak`` instead of ``equity[0]``."""
+    if not equity:
+        return 0.0
+    first = max(initial_peak, equity[0]) if initial_peak is not None else equity[0]
+    peaks = accumulate((first, *equity[1:]), max)
     drops = [1.0 - e / p for e, p in zip(equity, peaks, strict=True) if p > 0]
     return max([0.0, *(d for d in drops if not math.isnan(d))])
 
@@ -257,6 +301,18 @@ def _cagr(growth: float, years: float) -> float:
         return math.inf
 
 
+def _excess_returns(rec: RunRecord, market: Market) -> tuple[float, list[float], list[float]]:
+    ann = true_ann_factor(market.dates)
+    rf_all = published_rf(market)
+    equity = [row.equity for row in rec.ledger]
+    before = [rec.initial_cash, *equity[:-1]]
+    excess = [
+        (e - b) / b - (rf_all[row.bar] if rf_all is not None else 0.0) / ann if b != 0 else math.nan
+        for row, e, b in zip(rec.ledger, equity, before, strict=True)
+    ]
+    return ann, equity, excess
+
+
 def recompute_metrics(rec: RunRecord, market: Market) -> dict[str, float]:
     """The certifier's own metrics from ledger equity, written apart from the engine's code.
 
@@ -266,14 +322,7 @@ def recompute_metrics(rec: RunRecord, market: Market) -> dict[str, float]:
     over n / ann years; ann from the calendar. The engine's metrics are read only to compare.
     Sharpe is left out when it is undefined (see ``_sharpe``).
     """
-    ann = true_ann_factor(market.dates)
-    rf_all = published_rf(market)
-    equity = [row.equity for row in rec.ledger]
-    before = [rec.initial_cash, *equity[:-1]]
-    excess = [
-        (e - b) / b - (rf_all[row.bar] if rf_all is not None else 0.0) / ann if b != 0 else math.nan
-        for row, e, b in zip(rec.ledger, equity, before, strict=True)
-    ]
+    ann, equity, excess = _excess_returns(rec, market)
     growth = equity[-1] / rec.initial_cash
     out = {
         "total_return": growth - 1.0,
@@ -288,12 +337,31 @@ def recompute_metrics(rec: RunRecord, market: Market) -> dict[str, float]:
 
 
 def _recompute(rec: RunRecord, market: Market) -> ProbeResult:
+    """Compare reported metrics against an independent recomputation from ledger equity.
+
+    Sharpe is accepted under population (ddof=0) or sample (ddof=1) standard deviation,
+    and max drawdown is accepted with the running peak started at equity[0] or at
+    initial_cash. These are reporting conventions, not defects; wrong annualisation (M1)
+    or total-return Sharpe when a rate is present (M2) still fail.
+    """
     if not rec.ledger:
         return _summary("M-recompute", 0, [], "")
+    ann, equity, excess = _excess_returns(rec, market)
     again = recompute_metrics(rec, market)
-    keys = [k for k in METRIC_KEYS if k in again]
-    wrong = [k for k in keys if not _close(rec.metrics[k], again[k])]
-    detail = ", ".join(f"{k} reported {rec.metrics[k]!r} vs {again[k]!r}" for k in wrong)
+    allowed: dict[str, tuple[float, ...]] = {k: (v,) for k, v in again.items()}
+    if "sharpe" in again:
+        ddof1 = _sharpe(excess, ann, ddof=1)
+        if ddof1 is not None and ddof1.hex() != again["sharpe"].hex():
+            allowed["sharpe"] = (again["sharpe"], ddof1)
+    mdd_cash = _max_drawdown(equity, initial_peak=rec.initial_cash)
+    if mdd_cash.hex() != again["max_drawdown"].hex():
+        allowed["max_drawdown"] = (again["max_drawdown"], mdd_cash)
+    keys = [k for k in METRIC_KEYS if k in allowed]
+    wrong = [k for k in keys if not any(_close(rec.metrics[k], v) for v in allowed[k])]
+    detail = ", ".join(
+        f"{k} reported {rec.metrics[k]!r} vs {' or '.join(repr(v) for v in allowed[k])}"
+        for k in wrong
+    )
     head = f"{len(wrong)} of {len(keys)} metrics differ"
     if len(keys) < len(METRIC_KEYS):
         head += "; sharpe not compared (excess returns are rounding noise)"
@@ -311,6 +379,7 @@ def check_invariants(rec: RunRecord, market: Market) -> tuple[ProbeResult, ...]:
         _range(rec, market),
         _position(rec, market),
         _adverse(rec),
+        _equity(rec, market),
         _recompute(rec, market),
         _declared(rec),
     )

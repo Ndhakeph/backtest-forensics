@@ -152,6 +152,7 @@ def test_wrong_annualisation_breaks_recompute() -> None:
     res = _by_name(check_invariants(_run(market, ann_factor=365.0), market))
     assert res["M-recompute"].verdict == "FAIL"
     assert "ann_factor" in res["M-recompute"].detail
+    assert "sharpe" in res["M-recompute"].detail
 
 
 def test_recompute_matches_the_clean_engine_within_tolerance() -> None:
@@ -318,3 +319,60 @@ def test_an_order_relabelled_as_a_stop_fails_d_declared() -> None:
     res = _by_name(check_invariants(relabelled, market))["D-declared"]
     assert res.verdict == "FAIL" and "exit" in res.detail, res.detail
     assert res.detected >= sum(1 for f in rec.fills if f.side == 1)
+
+
+def test_d_declared_fails_when_open_or_close_fill_lacks_prior_decision() -> None:
+    market = fixture_gbm()
+    for cfg in ({}, {"fill_timing": "same_close"}):
+        rec = _run(market, **cfg)
+        no_dec = dataclasses.replace(rec, decisions=())
+        res = _by_name(check_invariants(no_dec, market))["D-declared"]
+        assert res.verdict == "FAIL" and res.detected == len(rec.fills), res.detail
+        assert "no decision" in res.detail
+        late_dec = dataclasses.replace(
+            rec,
+            decisions=tuple(
+                dataclasses.replace(d, exec_time=(d.bar + 1000, CLOSE_MIN)) for d in rec.decisions
+            ),
+        )
+        res_late = _by_name(check_invariants(late_dec, market))["D-declared"]
+        assert res_late.verdict == "FAIL" and res_late.detected == len(rec.fills), res_late.detail
+
+
+def test_equity_invariant_detects_mark_at_high_and_out_of_range_bar() -> None:
+    market = fixture_gbm()
+    rec = _run(market, mark_at="high")
+    res = _by_name(check_invariants(rec, market))
+    assert res["L-equity"].verdict == "FAIL"
+    assert res["L-equity"].first_bar is not None
+    assert {n for n, r in res.items() if r.verdict == "FAIL"} == {"L-equity"}
+    bad_row = dataclasses.replace(rec.ledger[0], bar=len(market) + 5)
+    bad = dataclasses.replace(rec, ledger=(bad_row,))
+    assert _by_name(check_invariants(bad, market))["L-equity"].verdict == "FAIL"
+
+
+def test_recompute_accepts_ddof1_sharpe_and_initial_cash_drawdown_peak() -> None:
+    market = fixture_gbm()
+    rec = _run(market, sharpe_ddof=1)
+    assert not math.isclose(
+        rec.metrics["sharpe"], recompute_metrics(rec, market)["sharpe"], rel_tol=0, abs_tol=1e-6
+    )
+    assert _by_name(check_invariants(rec, market))["M-recompute"].verdict == "PASS"
+
+    rows = tuple(LedgerRow(i, e, (), e) for i, e in enumerate([80.0, 85.0, 90.0, 95.0]))
+    base = dataclasses.replace(_run(market), ledger=rows, initial_cash=100.0)
+    again = recompute_metrics(base, market)
+    assert again["max_drawdown"] == 0.0
+    m_cash = dataclasses.replace(
+        base.metrics,
+        total_return=again["total_return"],
+        cagr=again["cagr"],
+        sharpe=again["sharpe"],
+        max_drawdown=0.2,
+        ann_factor=again["ann_factor"],
+    )
+    ok = dataclasses.replace(base, metrics=m_cash)
+    assert _by_name(check_invariants(ok, market))["M-recompute"].verdict == "PASS"
+    wrong = dataclasses.replace(base, metrics=dataclasses.replace(m_cash, max_drawdown=0.1))
+    res_wrong = _by_name(check_invariants(wrong, market))["M-recompute"]
+    assert res_wrong.verdict == "FAIL" and "max_drawdown" in res_wrong.detail
