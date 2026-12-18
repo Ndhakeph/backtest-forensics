@@ -1,14 +1,22 @@
-"""``btf``: the command line. ``btf mutants`` runs the catalogue and exits 1 on any mismatch."""
+"""``btf``: the command line for ``mutants`` and ``certify``."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from btforensics.mutants import catalogue
 from btforensics.mutants.runner import Row, Summary, render, run_catalogue, summary
+from btforensics.report import (
+    CertifyInputError,
+    FailOn,
+    certify_target,
+    should_fail,
+    write_report,
+)
 
 R_MIN = 16  # at r=2 several seeds mismatch: low-power probes miss, or see no live sample
 
@@ -30,6 +38,24 @@ def _parser() -> argparse.ArgumentParser:
     mutants.add_argument("--seed", type=int, default=0)
     mutants.add_argument("--only", help="comma-separated ids, e.g. T4,X4")
     mutants.add_argument("--json", type=Path, help="also write rows and summary as JSON")
+
+    cert = sub.add_parser("certify", help="certify a backtest target and write a report")
+    cert.add_argument("target", help="callable as 'package.module:function'")
+    cert.add_argument(
+        "--market",
+        required=True,
+        help="fixture name in btforensics.engine.fixtures or path to manifest.json",
+    )
+    cert.add_argument("--out", type=Path, required=True, help="output directory for report files")
+    cert.add_argument("--r", type=int, default=32, help="samples per probe (default 32)")
+    cert.add_argument("--seed", type=int, default=0, help="PRNG seed (default 0)")
+    cert.add_argument(
+        "--fail-on",
+        choices=("critical", "major", "minor"),
+        default="critical",
+        help="minimum finding severity that exits 1 (default critical)",
+    )
+    cert.add_argument("--commit", default=None, help="commit SHA to record in evidence.json")
     return parser
 
 
@@ -84,9 +110,25 @@ def _payload(rows: Sequence[Row], s: Summary, r: int, seed: int) -> dict[str, ob
     }
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = _parser()
-    args = parser.parse_args(argv)
+def _run_certify(args: argparse.Namespace) -> int:
+    fail_on: FailOn = args.fail_on
+    try:
+        bundle = certify_target(
+            args.target,
+            args.market,
+            r=args.r,
+            seed=args.seed,
+            commit=args.commit,
+        )
+    except CertifyInputError as exc:
+        msg = " ".join(str(exc).split())
+        print(f"error: {msg}", file=sys.stderr)
+        return 2
+    write_report(bundle, args.out)
+    return 1 if should_fail(bundle.findings, fail_on) else 0
+
+
+def _run_mutants(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     only = [i.strip() for i in args.only.split(",") if i.strip()] if args.only else None
     if only is not None:
         unknown = sorted(set(only) - {m.id for m in catalogue.CATALOGUE})
@@ -103,3 +145,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.json is not None:
         args.json.write_text(json.dumps(_payload(rows, s, args.r, args.seed), indent=2) + "\n")
     return 1 if s.mismatches else 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.command == "certify":
+        return _run_certify(args)
+    return _run_mutants(parser, args)
