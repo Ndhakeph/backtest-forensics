@@ -91,10 +91,19 @@ class TestPBOCSCV:
         with pytest.raises(ValueError, match="finite"):
             pbo_cscv(bad_nan, s=4)
 
-        zero_var = valid.copy()
-        zero_var[:, 1] = 0.01
-        with pytest.raises(ValueError, match="zero variance"):
-            pbo_cscv(zero_var, s=4)
+    def test_zero_variance_column_gets_zero_sharpe(self) -> None:
+        idx = np.arange(40)
+        even = idx % 2 == 0
+        perf: NDArray[np.float64] = np.column_stack(
+            [
+                np.where(even, 0.02, -0.01),
+                np.full(40, 0.01),
+                np.where(even, 0.01, -0.02),
+            ]
+        )
+        res = pbo_cscv(perf, s=4)
+        assert res.pbo == 0.0
+        assert np.allclose(res.omegas, 3.0 / 4.0)
 
 
 def _naive_pbo(perf: NDArray[np.float64], s: int) -> NDArray[np.float64]:
