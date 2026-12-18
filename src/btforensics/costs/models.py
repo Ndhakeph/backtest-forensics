@@ -2,8 +2,9 @@
 
 Rounding follows the statutory and broker contract-note rules documented in the schedule:
 - STT: nearest rupee, half-up (STT Rules 2004 Rule 4; NSE/FATAX/20990, NSE/FATAX/73524).
-- Stamp duty: nearest rupee, half-up (NCL/CMPT/43115 Annexure 1 para 2; Maharashtra proxy
-  prior to 1 Jul 2020).
+- Stamp duty: ceiling to the rupee under the pre-Jul-2020 Maharashtra proxy
+  (Maharashtra Stamp Act 1958 Sch I Art 51A(b)(i), 'or part thereof'); nearest rupee,
+  half-up from 1 Jul 2020 (NCL/CMPT/43115 Annexure 1 para 2).
 - Brokerage, NSE transaction charge, IPFT, SEBI fee: half-up to the paisa (Rs 0.01),
   each line separately (NSE/FA/46730, NSE/FA/56129, NSE/FA/61137, NSE/FA/64232,
   NSE/FA/73061, SEBI/LAD-NRO/GN/2020/011).
@@ -17,10 +18,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Literal, Protocol, runtime_checkable
 
-from btforensics.costs.schedule import RateRow, rate_in_force
+from btforensics.costs.schedule import RateRow, RoundingMode, rate_in_force
 
 TradeSide = Literal["buy", "sell"]
 
@@ -38,10 +39,19 @@ def _round_paisa(value: Decimal) -> Decimal:
     return _ZERO if rounded == 0 else rounded
 
 
-def _round_rupee(value: Decimal) -> Decimal:
-    """Round a Decimal amount half-up to the nearest rupee, formatted to paisa scale."""
-    rounded = value.quantize(_RUPEE, rounding=ROUND_HALF_UP).quantize(_PAISA)
+def _round_rupee(value: Decimal, rounding: str = ROUND_HALF_UP) -> Decimal:
+    """Round a Decimal amount to the rupee using ``rounding``, formatted to paisa scale."""
+    rounded = value.quantize(_RUPEE, rounding=rounding).quantize(_PAISA)
     return _ZERO if rounded == 0 else rounded
+
+
+def _round_charge(value: Decimal, mode: RoundingMode) -> Decimal:
+    """Round a Decimal charge according to a RateRow's statutory rounding mode."""
+    if mode == "paisa_half_up":
+        return _round_paisa(value)
+    if mode == "rupee_ceil":
+        return _round_rupee(value, ROUND_CEILING)
+    return _round_rupee(value, ROUND_HALF_UP)
 
 
 def _to_notional_decimal(notional: float) -> Decimal:
@@ -117,11 +127,11 @@ class IndiaDelivery:
         tax_row = rate_in_force("indirect_tax", day)
 
         brokerage = _round_paisa(self.brokerage_per_order)
-        stt = _round_rupee(_raw_charge(value, stt_row, side))
-        exchange = _round_paisa(_raw_charge(value, txn_row, side))
-        ipft = _round_paisa(_raw_charge(value, ipft_row, side))
-        sebi = _round_paisa(_raw_charge(value, sebi_row, side))
-        stamp = _round_rupee(_raw_charge(value, stamp_row, side))
+        stt = _round_charge(_raw_charge(value, stt_row, side), stt_row.rounding)
+        exchange = _round_charge(_raw_charge(value, txn_row, side), txn_row.rounding)
+        ipft = _round_charge(_raw_charge(value, ipft_row, side), ipft_row.rounding)
+        sebi = _round_charge(_raw_charge(value, sebi_row, side), sebi_row.rounding)
+        stamp = _round_charge(_raw_charge(value, stamp_row, side), stamp_row.rounding)
 
         rounded_by_component: dict[str, Decimal] = {
             "brokerage": brokerage,
@@ -132,7 +142,7 @@ class IndiaDelivery:
         tax_base = _ZERO
         for part in tax_row.base.split("+"):
             tax_base += rounded_by_component[part]
-        gst = _round_paisa(tax_base * tax_row.rate / _HUNDRED)
+        gst = _round_charge(tax_base * tax_row.rate / _HUNDRED, tax_row.rounding)
 
         return (
             FeeLine("brokerage", brokerage),

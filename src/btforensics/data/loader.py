@@ -30,7 +30,7 @@ from pathlib import Path
 
 from btforensics.data.market import CLOSE_MIN, AuxSeries, Bars, CorporateAction, Market
 
-SPLIT_JUMP_TOLERANCE = 0.25  # observed close/open ratio within 25% of the split ratio
+SPLIT_JUMP_TOLERANCE = 0.5  # max |log(observed) - log(ratio)| as a fraction of |log(ratio)|
 
 
 class DataError(ValueError):
@@ -94,7 +94,14 @@ def check_raw(market: Market) -> None:
             continue
         b = market.bars_of(a.symbol)
         observed = b.close[a.ex_index - 1] / b.open[a.ex_index]
-        if abs(observed / a.value - 1.0) > SPLIT_JUMP_TOLERANCE:
+        if not (
+            math.isfinite(observed)
+            and observed > 0.0
+            and math.isfinite(a.value)
+            and a.value > 0.0
+            and abs(math.log(observed) - math.log(a.value))
+            <= SPLIT_JUMP_TOLERANCE * abs(math.log(a.value))
+        ):
             raise DataError(
                 f"{a.symbol} split {a.value:g} at bar {a.ex_index} ({market.dates[a.ex_index]}):"
                 f" close/open across it is {observed:.3f}, so the series looks"

@@ -54,10 +54,16 @@ def _average_ranks(values: NDArray[np.float64]) -> NDArray[np.float64]:
 def _split_sharpe(
     block_means: NDArray[np.float64],
     block_ss: NDArray[np.float64],
+    block_max_abs: NDArray[np.float64],
     block_len: int,
     indices: list[int],
 ) -> NDArray[np.float64]:
-    """Compute per-period Sharpe (mean / std, ddof=1) for a subset of equal-sized blocks."""
+    """Compute per-period Sharpe (mean / std, ddof=1) for a subset of equal-sized blocks.
+
+    Columns whose sample standard deviation is at or below the zero-variance floor
+    ``1e-12 * max(1, max|x|)`` (matching ``btforensics.stats.sharpe.sharpe``) are given
+    a Sharpe ratio of ``0.0`` in that split.
+    """
     sub_means: NDArray[np.float64] = block_means[indices]
     sub_ss: NDArray[np.float64] = block_ss[indices]
     mu: NDArray[np.float64] = np.asarray(np.mean(sub_means, axis=0), dtype=np.float64)
@@ -68,10 +74,14 @@ def _split_sharpe(
     )
     half_t = len(indices) * block_len
     var: NDArray[np.float64] = total_ss / float(half_t - 1)
-    if bool(np.any(var <= 0.0)):
-        raise ValueError("strategy has zero variance in a train or test split")
     std: NDArray[np.float64] = np.asarray(np.sqrt(var), dtype=np.float64)
-    return np.asarray(mu / std, dtype=np.float64)
+    max_abs: NDArray[np.float64] = np.asarray(
+        np.max(block_max_abs[indices], axis=0), dtype=np.float64
+    )
+    floor: NDArray[np.float64] = np.asarray(1e-12 * np.maximum(1.0, max_abs), dtype=np.float64)
+    zero_var: NDArray[np.bool_] = np.asarray(std <= floor, dtype=np.bool_)
+    safe_std: NDArray[np.float64] = np.asarray(np.where(zero_var, 1.0, std), dtype=np.float64)
+    return np.asarray(np.where(zero_var, 0.0, mu / safe_std), dtype=np.float64)
 
 
 def pbo_cscv(perf: NDArray[np.float64], s: int) -> PBOResult:
@@ -81,9 +91,12 @@ def pbo_cscv(perf: NDArray[np.float64], s: int) -> PBOResult:
     blocks. For each of the ``C(S, S/2)`` combinations, the training set ``J`` joins
     ``S/2`` blocks in their original order and the test set ``J_bar`` is the
     complement in original order. Each column's performance is its per-period sample
-    Sharpe ratio (``mean / std`` with ``ddof=1``). The in-sample winner
-    ``n* = argmax(R_is)`` (breaking exact in-sample ties by lowest column index) is
-    ranked out-of-sample with 1 = worst and ``N`` = best, using average ranks for
+    Sharpe ratio (``mean / std`` with ``ddof=1``); any column whose split sample
+    standard deviation is at or below the zero-variance floor
+    ``1e-12 * max(1, max|x|)`` (matching :func:`btforensics.stats.sharpe.sharpe`) is
+    assigned a Sharpe ratio of ``0.0`` in that split rather than raising. The in-sample
+    winner ``n* = argmax(R_is)`` (breaking exact in-sample ties by lowest column index)
+    is ranked out-of-sample with 1 = worst and ``N`` = best, using average ranks for
     out-of-sample ties. Relative rank is ``omega = rank_oos(n*) / (N + 1)``, logit is
     ``lambda = ln(omega / (1 - omega))``, and ``PBO`` is the fraction of combinations
     with ``lambda <= 0``.
@@ -107,9 +120,8 @@ def pbo_cscv(perf: NDArray[np.float64], s: int) -> PBOResult:
 
     Raises:
         ValueError: If ``perf`` is not 2D, has fewer than 2 strategies, has non-finite
-            entries, ``s`` is odd or ``< 2`` or does not divide ``T``, each train/test
-            split has fewer than 2 observations, or any strategy has zero variance in
-            a split.
+            entries, ``s`` is odd or ``< 2`` or does not divide ``T``, or each
+            train/test split has fewer than 2 observations.
     """
     arr: NDArray[np.float64] = np.asarray(perf, dtype=np.float64)
     if arr.ndim != 2:
@@ -137,6 +149,9 @@ def pbo_cscv(perf: NDArray[np.float64], s: int) -> PBOResult:
     block_ss: NDArray[np.float64] = np.asarray(
         np.sum(centered * centered, axis=1), dtype=np.float64
     )
+    block_max_abs: NDArray[np.float64] = np.asarray(
+        np.max(np.abs(blocks), axis=1), dtype=np.float64
+    )
 
     half_s = s // 2
     n_comb = math.comb(s, half_s)
@@ -150,8 +165,8 @@ def pbo_cscv(perf: NDArray[np.float64], s: int) -> PBOResult:
         train_idx = list(train_tuple)
         test_idx = [i for i in all_blocks if i not in train_set]
 
-        sr_is = _split_sharpe(block_means, block_ss, block_len, train_idx)
-        sr_oos = _split_sharpe(block_means, block_ss, block_len, test_idx)
+        sr_is = _split_sharpe(block_means, block_ss, block_max_abs, block_len, train_idx)
+        sr_oos = _split_sharpe(block_means, block_ss, block_max_abs, block_len, test_idx)
 
         n_star = int(np.argmax(sr_is))
         ranks_oos = _average_ranks(sr_oos)

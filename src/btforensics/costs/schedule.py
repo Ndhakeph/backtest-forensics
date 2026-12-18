@@ -26,6 +26,7 @@ from typing import Literal
 
 RateUnit = Literal["percent", "rs_per_crore"]
 ChargeSide = Literal["buy", "sell", "both"]
+RoundingMode = Literal["paisa_half_up", "rupee_half_up", "rupee_ceil"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +41,7 @@ class RateRow:
     side: ChargeSide
     base: str
     source_id: str
+    rounding: RoundingMode = "paisa_half_up"
 
 
 COMPONENTS: tuple[str, ...] = (
@@ -74,6 +76,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
             "Finance Act 2006 s.76; NSE/FATAX/20990 (12 Jun 2012) "
             "col C 'effective rate till 30.06.2012'"
         ),
+        rounding="rupee_half_up",
     ),
     RateRow(
         component="stt_delivery",
@@ -87,6 +90,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
             "Finance Act 2012; NSE/FATAX/20990; "
             "reconfirmed NSE/FATAX/23500, 27711, 32385, 63809, 73524"
         ),
+        rounding="rupee_half_up",
     ),
     # NSE transaction charge (top slab retail pass-through before 2024-10-01, flat thereafter)
     RateRow(
@@ -101,6 +105,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
             "NSE/FA/46730 'existing' column; 2009 start: "
             "NSE circular of 7 Sep 2009 via Business Standard/Moneylife"
         ),
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="nse_txn",
@@ -111,6 +116,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="trade_value",
         source_id="NSE/FA/46730 (18 Dec 2020)",
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="nse_txn",
@@ -121,6 +127,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="trade_value",
         source_id="NSE/FA/56129 (24 Mar 2023)",
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="nse_txn",
@@ -131,6 +138,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="trade_value",
         source_id="NSE/FA/61137 (14 Mar 2024)",
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="nse_txn",
@@ -141,6 +149,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="trade_value",
         source_id="NSE/FA/64232 (27 Sep 2024); cited as 'NSE/FA/64323' in NSE/FA/73061",
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="nse_txn",
@@ -151,6 +160,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="trade_value",
         source_id="NSE/FA/73061 (27 Feb 2026)",
+        rounding="paisa_half_up",
     ),
     # NSE Investor Protection Fund Trust (IPFT) contribution
     RateRow(
@@ -162,6 +172,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="trade_value",
         source_id="NSE/FA/56129 ('from existing Rs.0.01 per crore')",
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="nse_ipft",
@@ -172,6 +183,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="trade_value",
         source_id="NSE/FA/56129; confirmed as 'existing' in NSE/FA/73061",
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="nse_ipft",
@@ -182,6 +194,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="trade_value",
         source_id="NSE/FA/73061",
+        rounding="paisa_half_up",
     ),
     # SEBI turnover fee
     RateRow(
@@ -193,6 +206,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="trade_value",
         source_id="SEBI PR 49/2014 ('enhanced from Rs. 10 to Rs. 20')",
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="sebi_turnover_fee",
@@ -206,6 +220,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
             "SEBI (Payment of Fees) (Amendment) Regulations 2014, "
             "No. LAD-NRO/GN/2014-15/03/1089 (in force on publication, 23 May 2014)"
         ),
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="sebi_turnover_fee",
@@ -218,6 +233,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         source_id=(
             "SEBI/LAD/NRO/GN/2016-17/037 (6 Mar 2017; fee table w.e.f. 1 Apr 2017); NSE/FA/34501"
         ),
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="sebi_turnover_fee",
@@ -228,6 +244,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="trade_value",
         source_id="SEBI/L.A.D.-N.R.O./G.N./2019/03 (22 Mar 2019); NSE/FA/40632 (2 Apr 2019)",
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="sebi_turnover_fee",
@@ -240,6 +257,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         source_id=(
             "SEBI PR 24/2020 (27 Apr 2020); SEBI/LAD-NRO/GN/2020/011 (8 May 2020); NSE/FA/44514"
         ),
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="sebi_turnover_fee",
@@ -250,6 +268,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="trade_value",
         source_id="Sunset in SEBI/LAD-NRO/GN/2020/011; NSE levies page (updated 17 Apr 2026)",
+        rounding="paisa_half_up",
     ),
     # Stamp duty, delivery (Maharashtra proxy before 2020-07-01, unified buyer-only thereafter)
     RateRow(
@@ -265,6 +284,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
             "'One rupee for every rupees 10,000 or part thereof' "
             "(inserted Mah. 32 of 2005 w.e.f. 7 May 2005)"
         ),
+        rounding="rupee_ceil",
     ),
     RateRow(
         component="stamp_duty_delivery",
@@ -279,6 +299,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
             "NSE stamp-duty page; NCL/CMPT/43115 (3 Jan 2020) methodology; "
             "S.O. 1226(E) 30 Mar 2020 and PIB PRID 1635399"
         ),
+        rounding="rupee_half_up",
     ),
     # Indirect tax on broker and exchange services (service tax before 2017-07-01, GST thereafter)
     RateRow(
@@ -293,6 +314,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
             "Service tax 10% + 2% EC + 1% SHEC; Notification 8/2009-ST; "
             "TRU letter D.O.F. 334/1/2012-TRU"
         ),
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="indirect_tax",
@@ -303,6 +325,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="brokerage+nse_txn",
         source_id="Finance Act 2012 (12% + cesses); TRU D.O.F. 334/5/2015-TRU para 3.1",
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="indirect_tax",
@@ -313,6 +336,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="brokerage+nse_txn",
         source_id="Notification 14/2015-ST (19 May 2015)",
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="indirect_tax",
@@ -323,6 +347,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="brokerage+nse_txn",
         source_id="Swachh Bharat Cess 0.5%: Notifications 21/2015-ST and 22/2015-ST (6 Nov 2015)",
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="indirect_tax",
@@ -333,6 +358,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         side="both",
         base="brokerage+nse_txn",
         source_id=("Krishi Kalyan Cess 0.5%, Finance Act 2016 Ch VI (TRU D.O.F. 334/8/2016-TRU)"),
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="indirect_tax",
@@ -346,6 +372,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
             "CGST/IGST rate notifications 11/2017-CT(R) and 8/2017-IT(R), "
             "heading 9971; NSE levies page"
         ),
+        rounding="paisa_half_up",
     ),
     RateRow(
         component="indirect_tax",
@@ -358,6 +385,7 @@ RATE_SCHEDULE: tuple[RateRow, ...] = (
         source_id=(
             "Notification 04/2022-Central Tax (Rate) (13 Jul 2022); NSE/FATAX/52993 (18 Jul 2022)"
         ),
+        rounding="paisa_half_up",
     ),
 )
 
