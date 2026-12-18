@@ -96,3 +96,22 @@ it says.
   - daily bars only;
   - no auctions, circuit limits or T+1 settlement mechanics;
   - the fee reconciliation invariant is not implemented.
+
+## Amendments (before any real-data run)
+- 18 Dec 2026, clarifications, no change of design:
+  - **Deflation Sharpe:** every Sharpe in the deflation section (the 15 audited
+    Sharpes, their variance, PSR, MinTRL, DSR, the bootstrap) uses the sample standard
+    deviation (ddof 1) of daily excess returns. The naive headline is the Sharpe the
+    engine reports.
+  - **No-trade variants:** a variant that never trades stays in the PBO matrix as a
+    legitimate trial (Sharpe 0 in every split).
+  - **Missing metric:** if DSR or PBO(S = 10) cannot be computed, the verdict reads "not
+    computable", never "no evidence".
+- 18 Dec 2026, engine, cost and data fixes from an independent review, made before any
+  real-data metric:
+  - same-day split and dividend ordering;
+  - sizing when the order exceeds cash;
+  - pre-July-2020 Maharashtra stamp duty rounding up;
+  - the split-jump check scaled to the split size;
+  - the CSCV noise floor;
+  - RSI on flat prices.
