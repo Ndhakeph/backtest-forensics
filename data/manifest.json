@@ -1,0 +1,90 @@
+{
+  "actions": "raw/actions.csv",
+  "by_symbol": {
+    "HDFCBANK.NS": "raw/HDFCBANK.NS.csv",
+    "HINDUNILVR.NS": "raw/HINDUNILVR.NS.csv",
+    "ICICIBANK.NS": "raw/ICICIBANK.NS.csv",
+    "INFY.NS": "raw/INFY.NS.csv",
+    "ITC.NS": "raw/ITC.NS.csv",
+    "LT.NS": "raw/LT.NS.csv",
+    "RELIANCE.NS": "raw/RELIANCE.NS.csv",
+    "TCS.NS": "raw/TCS.NS.csv",
+    "^NSEI": "raw/_NSEI.csv"
+  },
+  "end_exclusive": "2026-01-01",
+  "fetched": "2026-12-18",
+  "files": {
+    "raw/HDFCBANK.NS.csv": {
+      "first": "2010-01-04",
+      "last": "2025-12-31",
+      "rows": 3949,
+      "sha256": "e5aacacff4ed6d1ca3552fbd4e424ac62023e5cf9caf368306951988a5340709"
+    },
+    "raw/HINDUNILVR.NS.csv": {
+      "first": "2010-01-04",
+      "last": "2025-12-31",
+      "rows": 3949,
+      "sha256": "b213881ba89b8ac6e53123ffc46d27a20c0af39e9189366a69d18d7e1d86ea29"
+    },
+    "raw/ICICIBANK.NS.csv": {
+      "first": "2010-01-04",
+      "last": "2025-12-31",
+      "rows": 3949,
+      "sha256": "a85f8a77e6421ac0aa0effd9d4c707b03076ed512e061cbc2ecae28bed27a886"
+    },
+    "raw/INFY.NS.csv": {
+      "first": "2010-01-04",
+      "last": "2025-12-31",
+      "rows": 3949,
+      "sha256": "ca47b0a5323ab418b046fa15f05ca8ecd60bb41e6b3bd285afb2022314c32316"
+    },
+    "raw/ITC.NS.csv": {
+      "first": "2010-01-04",
+      "last": "2025-12-31",
+      "rows": 3949,
+      "sha256": "50f3e1fd4b23ad625a9e75420492eee94fcb4236196cb994396b40e322334c9e"
+    },
+    "raw/LT.NS.csv": {
+      "first": "2010-01-04",
+      "last": "2025-12-31",
+      "rows": 3949,
+      "sha256": "f14c97fbd85e8ae79cc27710c787755aa5fd7d7b458820de62bfc92a01c0ae84"
+    },
+    "raw/RELIANCE.NS.csv": {
+      "first": "2010-01-04",
+      "last": "2025-12-31",
+      "rows": 3949,
+      "sha256": "7fa6732bd0bee012d819366dfa21e2842dbb53b4c0eea0023b832e41a08831fb"
+    },
+    "raw/TCS.NS.csv": {
+      "first": "2010-01-04",
+      "last": "2025-12-31",
+      "rows": 3949,
+      "sha256": "faac90b0e89418aa587ebe02eebcc20cf3888b387540983687e58f1b8d873d69"
+    },
+    "raw/_NSEI.csv": {
+      "first": "2010-01-04",
+      "last": "2025-12-31",
+      "rows": 3929,
+      "sha256": "16e2b324aa7f238b3f7f361f6b9c5346bf15463dedf883a331a829b10bbcdbcb"
+    },
+    "raw/actions.csv": {
+      "rows": 235,
+      "sha256": "7f4f304a4793e036e5266cb635e0ccd8a96ef27c6e56bc19e61f5717d48ed13e"
+    }
+  },
+  "index": "^NSEI",
+  "source": "Yahoo Finance via yfinance (auto_adjust=False, splits undone locally)",
+  "start": "2010-01-01",
+  "symbols": [
+    "RELIANCE.NS",
+    "HDFCBANK.NS",
+    "ICICIBANK.NS",
+    "INFY.NS",
+    "TCS.NS",
+    "ITC.NS",
+    "LT.NS",
+    "HINDUNILVR.NS"
+  ],
+  "yfinance": "1.7.0"
+}
