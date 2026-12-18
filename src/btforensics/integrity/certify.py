@@ -1,4 +1,4 @@
-"""The certificate: five causal probes plus seven invariants, one verdict.
+"""The certificate: five causal probes plus eight invariants, one verdict.
 
 The certifier's only input is ``Backtest = Callable[[Market], RunRecord]``. It runs the
 backtest once on the market as given (the baseline; an exception there propagates), then

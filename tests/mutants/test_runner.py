@@ -51,21 +51,46 @@ def test_families_partition_every_probe_and_invariant() -> None:
 
 def test_ablation_counts_catches_unique_catches_and_survival_without_each_family() -> None:
     s = summary(_expected_rows())
-    assert s.planted == 18 and s.caught == 18
+    assert s.planted == 23 and s.caught == 23
+    assert s.reviewer_found == (5, 5)
     by = {a.family: a for a in s.ablation}
     assert by["future-only"].catches == ("T1", "T2", "T3", "T5")
     assert by["future-only"].unique == ()
-    assert len(by["future-only"].without) == 18
-    assert set(by["fill-time"].catches) == {"T1", "T2", "T3", "T4", "X4", "T5", "T6", "X2", "X5"}
-    assert by["fill-time"].unique == ("T4", "X4", "X5")
-    assert len(by["fill-time"].without) == 15
-    assert by["invariants"].unique == ("L1", "L2", "L3", "L4", "L5", "X1", "X3", "M1", "M2")
+    assert len(by["future-only"].without) == 23
+    assert set(by["fill-time"].catches) == {
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "X4",
+        "T5",
+        "T6",
+        "X2",
+        "X5",
+        "R1",
+        "R2",
+        "R5",
+    }
+    assert by["fill-time"].unique == ("T4", "X4", "X5", "R1", "R2", "R5")
+    assert len(by["fill-time"].without) == 17
+    assert by["invariants"].unique == (
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "X1",
+        "X3",
+        "M1",
+        "M2",
+        "R3",
+        "R4",
+    )
     assert set(by["invariants"].catches) == {*by["invariants"].unique, "T6", "X2"}
-    assert len(by["invariants"].without) == 9
-    assert s.ci is not None and s.ci[1] == 1.0
+    assert len(by["invariants"].without) == 12
     assert [i for i, _ in s.survivors_by_design] == ["T7", "K1"]
-    assert s.controls_flagged == (0, 6)
-    assert s.false_alarms == (0, 7)
+    assert s.controls_flagged == (0, 8)
+    assert s.false_alarms == (0, 9)
     assert s.mismatches == ()
 
 
@@ -83,22 +108,23 @@ def test_render_headline_lines_present() -> None:
     text = render(rows, summary(rows))
     lines = text.splitlines()
     for line in (
-        "Planted defects caught: 18/18, 95% CI 0.81 to 1.00 (hand-built catalogue; the interval"
-        " is over these 18, not over defects in general)",
-        "Future-only probes (the common open-source check) catch: 4/18",
-        "Caught only by the fill-time rule: T4, X4, X5",
-        "Caught only by ledger and metric invariants: L1, L2, L3, L4, L5, X1, X3, M1, M2",
+        "Planted defects caught: 23/23 (census of hand-built catalogue)",
+        "Reviewer-found defects caught: 5/5",
+        "Future-only probes (the common open-source check) catch: 4/23",
+        "Caught only by the fill-time rule: T4, X4, X5, R1, R2, R5",
+        "Caught only by ledger and metric invariants: L1, L2, L3, L4, L5, X1, X3, M1, M2, R3, R4",
         "Survivors by design: T7, K1",
-        "Controls flagged: 0/6",
-        "Two-way score: 18/18 planted defects detected; 0/7 false alarms among controls and"
+        "Controls flagged: 0/8",
+        "Two-way score: 23/23 planted defects detected; 0/9 false alarms among controls and"
         " equivalents",
         "| family | probes | catches | only it catches | still caught without it |",
-        "| future-only | F-future, F-truncate | 4/18 | 0 | 18/18 |",
-        "| fill-time | F-actions, F-aux, F-samebar | 9/18 | 3 | 15/18 |",
-        "| invariants | D-declared, L1-cash, L3-solvency, L4-range, L5-position, L6-adverse, "
-        "M-recompute | 11/18 | 9 | 9/18 |",
+        "| future-only | F-future, F-truncate | 4/23 | 0 | 23/23 |",
+        "| fill-time | F-actions, F-aux, F-samebar | 12/23 | 6 | 17/23 |",
+        "| invariants | D-declared, L-equity, L1-cash, L3-solvency, L4-range, L5-position, "
+        "L6-adverse, M-recompute | 13/23 | 11 | 12/23 |",
     ):
         assert line in lines, line
+    assert "95% CI" not in text
     assert (
         "| id | class | expected | actual | failing probes | detection | errors | match |" in lines
     )
@@ -125,12 +151,11 @@ def test_a_caught_blind_spot_is_a_mismatch_not_a_survivor() -> None:
 def test_no_planted_rows_renders_without_an_interval() -> None:
     rows = [_row("C0a", "PASS")]
     s = summary(rows)
-    assert s.planted == 0 and s.ci is None
+    assert s.planted == 0 and s.reviewer_found == (0, 0)
     text = render(rows, s)
-    assert (
-        "Planted defects caught: 0/0, 95% CI n/a (hand-built catalogue; the interval is over"
-        in text
-    )
+    assert "Planted defects caught: 0/0 (census of hand-built catalogue)" in text.splitlines()
+    assert "Reviewer-found defects caught: 0/0" in text.splitlines()
+    assert "95% CI" not in text
     assert "Caught only by the fill-time rule: none" in text.splitlines()
 
 

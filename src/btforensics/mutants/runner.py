@@ -19,7 +19,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from btforensics.integrity import INVARIANTS, Certificate, certify, clopper_pearson
+from btforensics.integrity import INVARIANTS, Certificate, certify
 from btforensics.mutants import catalogue
 from btforensics.mutants.catalogue import Mutant
 
@@ -60,7 +60,7 @@ class Summary:
 
     planted: int
     caught: int
-    ci: tuple[float, float] | None  # Clopper-Pearson 95% on caught / planted, this catalogue
+    reviewer_found: tuple[int, int]  # (caught, planted) among reviewer-found rows
     ablation: tuple[Ablation, ...]
     survivors_by_design: tuple[tuple[str, str], ...]  # (id, why) of blind spots that passed
     controls_flagged: tuple[int, int]  # (FAIL count, controls and boundary rows run)
@@ -126,10 +126,12 @@ def _flagged(rows: Sequence[Row], classes: Collection[str]) -> tuple[int, int]:
 def summary(rows: Sequence[Row]) -> Summary:
     planted = [x for x in rows if x.mutant.expected == "FAIL"]
     caught = [x for x in planted if x.actual == "FAIL"]
+    reviewer = [x for x in planted if x.mutant.reviewer_found]
+    reviewer_caught = [x for x in reviewer if x.actual == "FAIL"]
     return Summary(
         planted=len(planted),
         caught=len(caught),
-        ci=clopper_pearson(len(caught), len(planted)) if planted else None,
+        reviewer_found=(len(reviewer_caught), len(reviewer)),
         ablation=_ablation(caught),
         survivors_by_design=tuple(
             (x.mutant.id, x.mutant.why)
@@ -160,14 +162,14 @@ def _errors(row: Row) -> str:
 
 def render(rows: Sequence[Row], s: Summary) -> str:
     """Markdown: the headline block, the detection matrix, and the survivors explained."""
-    ci = f"{s.ci[0]:.2f} to {s.ci[1]:.2f}" if s.ci is not None else "n/a"
     survivors = ", ".join(i for i, _ in s.survivors_by_design) or "none"
     by = {a.family: a for a in s.ablation}
+    rev_caught, rev_total = s.reviewer_found
     flagged, n_controls = s.controls_flagged
     alarms, n_alarm = s.false_alarms
     lines = [
-        f"Planted defects caught: {s.caught}/{s.planted}, 95% CI {ci} (hand-built catalogue; "
-        f"the interval is over these {s.planted}, not over defects in general)",
+        f"Planted defects caught: {s.caught}/{s.planted} (census of hand-built catalogue)",
+        f"Reviewer-found defects caught: {rev_caught}/{rev_total}",
         "Future-only probes (the common open-source check) catch: "
         f"{len(by['future-only'].catches)}/{s.planted}",
         f"Caught only by the fill-time rule: {', '.join(by['fill-time'].unique) or 'none'}",

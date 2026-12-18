@@ -341,7 +341,7 @@ class _Engine:
             hit = (
                 self._gap_exit(bars.open[t], stop, target)
                 if at_open
-                else self._touch(bars.high[t], bars.low[t], stop, target)
+                else self._touch(bars.high[t], bars.low[t], bars.close[t], stop, target)
             )
             if hit is None:
                 continue
@@ -361,10 +361,13 @@ class _Engine:
         return None
 
     def _touch(
-        self, h: float, lo: float, stop: float | None, target: float | None
+        self, h: float, lo: float, cl: float, stop: float | None, target: float | None
     ) -> tuple[FillRule, float] | None:
         """A level inside [low, high] after an open between the levels exits at the level."""
         stop_hit = stop is not None and lo <= stop
+        if stop_hit and self.cfg.stop_trigger == "close_confirmed":
+            assert stop is not None
+            stop_hit = cl < stop
         target_hit = target is not None and h >= target
         if stop_hit and target_hit and self.cfg.intrabar == "target_first":
             assert target is not None
@@ -391,7 +394,9 @@ class _Engine:
         equity = self.cash
         for s in self.symbols:
             if s in self.held:
-                equity += self.held[s] * self.bars[s].close[t]
+                bars = self.bars[s]
+                mark = bars.high[t] if self.cfg.mark_at == "high" else bars.close[t]
+                equity += self.held[s] * mark
         positions = tuple(sorted(self.held.items()))
         self.ledger.append(LedgerRow(t, self.cash, positions, equity))
         self.prev_equity = equity
@@ -408,9 +413,11 @@ class _Engine:
             else r
         )
         mean = sum(x) / len(x)
-        sd = math.sqrt(sum((xi - mean) * (xi - mean) for xi in x) / len(x))
+        denom = len(x) - self.cfg.sharpe_ddof
+        sd = math.sqrt(sum((xi - mean) * (xi - mean) for xi in x) / denom) if denom > 0 else 0.0
         sharpe = mean / sd * math.sqrt(ann) if sd != 0 else 0.0
-        peak, mdd = equity[0], 0.0
+        peak = self.initial_cash if self.cfg.dd_peak == "initial_cash" else equity[0]
+        mdd = 0.0
         for e in equity:
             peak = e if e > peak else peak
             dd = 1.0 - _div(e, peak) if peak > 0 else math.nan

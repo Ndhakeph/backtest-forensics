@@ -17,12 +17,15 @@ _CHOICES: dict[str, tuple[str, ...]] = {
     "intrabar": ("stop_first", "target_first"),
     "fill_price": ("reference", "bar_best"),
     "stop_fill": ("gap_aware", "at_stop"),
+    "stop_trigger": ("intrabar", "close_confirmed"),
     "cap_volume": ("trailing20", "same_bar"),
     "adjustment": ("forward_causal", "full_sample_back"),
     "fill_series": ("raw", "adjusted"),
     "window": ("trailing", "centred"),
     "zscore": ("expanding", "full_sample"),
     "rf_from": ("published", "auction_date"),
+    "mark_at": ("close", "high"),
+    "dd_peak": ("first_equity", "initial_cash"),
 }
 
 
@@ -44,6 +47,7 @@ class ExecutionConfig:
     clamp_cash_at_zero: bool = False  # L4 (with size_with_costs=False)
     position_from_ordered_qty: bool = False  # L5
     stop_fill: Literal["gap_aware", "at_stop"] = "gap_aware"  # X1
+    stop_trigger: Literal["intrabar", "close_confirmed"] = "intrabar"  # R2
     participation: float = 0.10
     cap_volume: Literal["trailing20", "same_bar"] = "trailing20"  # X5
     adjustment: Literal["forward_causal", "full_sample_back"] = "forward_causal"  # T5
@@ -61,11 +65,17 @@ class ExecutionConfig:
     intrabar: Literal["stop_first", "target_first"] = "stop_first"
     stop_pct: float | None = None  # C1 arms stops and targets
     target_pct: float | None = None
+    mark_at: Literal["close", "high"] = "close"  # R4
+    sharpe_ddof: Literal[0, 1] = 0  # C4 (metrics convention only)
+    dd_peak: Literal["first_equity", "initial_cash"] = "first_equity"  # C5 (metrics only)
 
     def __post_init__(self) -> None:
         for name, allowed in _CHOICES.items():
             if getattr(self, name) not in allowed:
                 raise ValueError(f"{name}={getattr(self, name)!r} not in {allowed}")
+        ddof: object = self.sharpe_ddof
+        if isinstance(ddof, bool) or ddof not in (0, 1):
+            raise ValueError(f"sharpe_ddof={self.sharpe_ddof!r} not in (0, 1)")
         if not (math.isfinite(self.slippage_bps) and self.slippage_bps >= 0):
             raise ValueError(f"slippage_bps={self.slippage_bps} must be finite and >= 0")
         if not (math.isfinite(self.participation) and self.participation > 0):

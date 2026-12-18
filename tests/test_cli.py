@@ -18,16 +18,35 @@ def test_cli_mutants_only_flag(capsys: pytest.CaptureFixture[str], tmp_path: Pat
     text = capsys.readouterr().out
     assert code == 0, text
     assert "Planted defects caught: 1/1" in text
+    assert "Reviewer-found defects caught: 0/0" in text
+    assert "95% CI" not in text
     assert "Controls flagged: 0/1" in text
     assert "| T4 | temporal | FAIL | FAIL | F-samebar |" in text
     data = json.loads(out.read_text())
     assert [r["id"] for r in data["rows"]] == ["T4", "C0a"]  # catalogue order
     assert data["rows"][0]["failing"] == ["F-samebar"]
+    assert any(p["ci"] is not None for p in data["rows"][0]["probes"])
+    assert "ci" not in data["summary"]
+    assert data["summary"]["reviewer_found"] == [0, 0]
     assert data["summary"]["planted"] == 1 and data["summary"]["mismatches"] == []
     assert data["r"] == 16 and data["seed"] == 0
     fill_time = data["summary"]["ablation"][1]
     assert fill_time["family"] == "fill-time" and fill_time["unique"] == ["T4"]
     assert data["summary"]["false_alarms"] == [0, 1]
+
+
+def test_cli_reviewer_found_rows(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    out = tmp_path / "reviewer.json"
+    code = main(["mutants", "--r", "16", "--seed", "0", "--only", "R4,C4", "--json", str(out)])
+    text = capsys.readouterr().out
+    assert code == 0, text
+    assert "Reviewer-found defects caught: 1/1" in text
+    assert "95% CI" not in text
+    data = json.loads(out.read_text())
+    assert "ci" not in data["summary"]
+    assert data["summary"]["reviewer_found"] == [1, 1]
+    assert data["rows"][0]["failing"] == ["L-equity"]
+    assert data["rows"][1]["actual"] == "PASS"
 
 
 def test_runner_mismatch_exits_one(

@@ -630,3 +630,58 @@ def test_corrupt_rates_and_actions_do_not_raise(mode: str) -> None:
     bad = base.with_values(changes)
     for cfg in STRESS_CONFIGS:
         make_backtest(ZMeanReversion(), cfg)(bad)  # must not raise
+
+
+def test_stop_trigger_close_confirmed_requires_close_below_stop() -> None:
+    whipsaw = _stop_market(100.5, 90.0)
+    intrabar = _run(whipsaw, always(AAA=0.5), stop_pct=0.03)
+    confirmed = _run(whipsaw, always(AAA=0.5), stop_pct=0.03, stop_trigger="close_confirmed")
+    assert [f.bar for f in intrabar.fills if f.rule == "stop"] == [10]
+    assert [f.bar for f in confirmed.fills if f.rule == "stop"] == []
+    closed_below = whipsaw.with_values({("bar", "AAA", "close", 10): 95.0})
+    fired = _run(closed_below, always(AAA=0.5), stop_pct=0.03, stop_trigger="close_confirmed")
+    assert [f.bar for f in fired.fills if f.rule == "stop"] == [10]
+
+
+def test_mark_at_high_marks_positions_at_bar_high() -> None:
+    m = fixture_gbm()
+    clean = _run(m)
+    inflated = _run(m, mark_at="high")
+    for row in inflated.ledger:
+        want = row.cash + sum(q * m.bars_of(s).high[row.bar] for s, q in row.positions)
+        assert math.isclose(row.equity, want, rel_tol=1e-12, abs_tol=1e-9)
+    assert inflated.metrics["total_return"] != clean.metrics["total_return"]
+
+
+def test_sharpe_ddof_one_uses_sample_sd_without_changing_book() -> None:
+    m = fixture_gbm()
+    clean = _run(m)
+    sample = _run(m, sharpe_ddof=1)
+    assert sample.decisions == clean.decisions
+    assert sample.fills == clean.fills
+    assert sample.ledger == clean.ledger
+    n = len(clean.ledger)
+    assert math.isclose(
+        sample.metrics["sharpe"],
+        clean.metrics["sharpe"] * math.sqrt((n - 1) / n),
+        rel_tol=1e-12,
+    )
+
+
+def test_dd_peak_initial_cash_counts_bar_zero_drawdown() -> None:
+    bars = _bars(
+        opens=[100.0, 50.0, 52.0, 54.0, 56.0],
+        closes=[50.0, 52.0, 54.0, 56.0, 58.0],
+        highs=[101.0, 53.0, 55.0, 57.0, 59.0],
+        lows=[49.0, 49.0, 51.0, 53.0, 55.0],
+    )
+    m = _market({"AAA": bars})
+    first_eq = _run(m, always(AAA=0.5), fill_timing="same_open", cap_volume="same_bar")
+    init_cash = _run(
+        m, always(AAA=0.5), fill_timing="same_open", cap_volume="same_bar", dd_peak="initial_cash"
+    )
+    assert first_eq.ledger == init_cash.ledger
+    assert first_eq.metrics["max_drawdown"] == 0.0
+    want = 1.0 - init_cash.ledger[0].equity / init_cash.initial_cash
+    assert want > 0.2
+    assert math.isclose(init_cash.metrics["max_drawdown"], want, rel_tol=1e-12)

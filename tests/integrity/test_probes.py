@@ -5,17 +5,28 @@ from __future__ import annotations
 import dataclasses
 import math
 import random
+from collections.abc import Mapping
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from btforensics.data import FIELDS, OPEN_MIN, Bars, Market
-from btforensics.engine import ExecutionConfig, RunRecord, ZMeanReversion, make_backtest
+from btforensics.data import CLOSE_MIN, FIELDS, OPEN_MIN, Bars, Market
+from btforensics.engine import (
+    Decision,
+    ExecutionConfig,
+    Fill,
+    LedgerRow,
+    Metrics,
+    RunRecord,
+    ZMeanReversion,
+    make_backtest,
+)
 from btforensics.engine.fixtures import fixture_gbm, fixture_rate, fixture_split
 from btforensics.integrity.probes import (
     MODES,
     ProbeResult,
+    _samebar,
     canonical,
     corrupt_suffix,
     first_diff,
@@ -222,3 +233,136 @@ def test_samebar_theta_is_open_for_next_open_fills() -> None:
     rec = _rec(fixture_gbm())
     taus = {f.exec_time for f in rec.fills}
     assert all(t[1] == OPEN_MIN for t in taus)
+
+
+def test_samebar_includes_first_fill_bar() -> None:
+    dates = fixture_gbm().dates[:4]
+    bars = Bars(
+        open=(100.0, 100.0, 100.0, 100.0),
+        high=(102.0, 102.0, 100.2, 102.0),
+        low=(98.0, 98.0, 90.0, 98.0),
+        close=(100.0, 100.0, 100.1, 100.0),
+        volume=(1e6, 1e6, 1e6, 1e6),
+    )
+    market = Market(dates=dates, symbols=("AAA",), bars=(bars,))
+    market.validate()
+
+    @dataclasses.dataclass(frozen=True)
+    class EnterAtBarTwo:
+        name: str = "enter_bar_two"
+
+        def prepare(self, adj_close: Mapping[str, tuple[float, ...]], cfg: ExecutionConfig) -> bool:
+            s = adj_close["AAA"]
+            return len(s) > 2 and math.isfinite(s[2]) and s[2] > s[1]
+
+        def decide(self, state: object, t: int, symbols: tuple[str, ...]) -> dict[str, float]:
+            return {"AAA": 1.0 if bool(state) and t >= 2 else 0.0}
+
+    bt = make_backtest(EnterAtBarTwo(), ExecutionConfig(fill_timing="same_open"))
+    base = bt(market)
+    assert min(f.bar for f in base.fills) == 2
+    res = _by_name(run_probes(bt, market, base, r=16, seed=0))
+    assert res["F-samebar"].verdict == "FAIL"
+    assert res["F-samebar"].first_bar == 2
+    assert res["F-future"].verdict == "PASS"
+    assert res["F-truncate"].verdict == "PASS"
+
+
+@pytest.mark.slow
+def test_samebar_perturbation_c_catches_close_fill_volume_leak() -> None:
+    cfg = ExecutionConfig(fill_timing="next_close", cap_volume="same_bar")
+    bt = make_backtest(ZMeanReversion(), cfg, initial_cash=5e9)
+    market = fixture_gbm()
+    res = _by_name(run_probes(bt, market, bt(market), r=16, seed=0))
+    assert res["F-samebar"].verdict == "FAIL"
+    assert "c " in res["F-samebar"].detail
+    assert res["F-future"].verdict == "PASS"
+    assert res["F-truncate"].verdict == "PASS"
+
+
+def test_samebar_perturbation_c_catches_appearing_stop_fill() -> None:
+    dates = fixture_gbm().dates[:4]
+    bars = Bars(
+        open=(100.0, 100.0, 100.0, 100.0),
+        high=(101.0, 101.0, 101.0, 101.0),
+        low=(99.0, 99.0, 90.0, 90.0),
+        close=(100.0, 100.0, 100.0, 100.0),
+        volume=(1e6, 1e6, 1e6, 1e6),
+    )
+    market = Market(dates=dates, symbols=("AAA",), bars=(bars,))
+    market.validate()
+
+    @dataclasses.dataclass(frozen=True)
+    class HoldHalf:
+        name: str = "hold_half"
+
+        def prepare(self, adj_close: object, cfg: ExecutionConfig) -> None:
+            return None
+
+        def decide(self, state: object, t: int, symbols: tuple[str, ...]) -> dict[str, float]:
+            return {"AAA": 0.5}
+
+    cfg = ExecutionConfig(stop_pct=0.03, stop_trigger="close_confirmed")
+    bt = make_backtest(HoldHalf(), cfg)
+    base = bt(market)
+    assert not any(f.rule == "stop" for f in base.fills)
+    res = _by_name(run_probes(bt, market, base, r=16, seed=0))
+    assert res["F-samebar"].verdict == "FAIL"
+    assert "c " in res["F-samebar"].detail
+
+
+def test_samebar_keeps_earlier_tau_hit_when_later_tau_raises() -> None:
+    dates = fixture_gbm().dates[:3]
+    bars = Bars(
+        open=(100.0, 100.0, 100.0),
+        high=(102.0, 102.0, 102.0),
+        low=(98.0, 98.0, 98.0),
+        close=(100.0, 100.0, 100.0),
+        volume=(1e6, 1e6, 1e6),
+    )
+    market = Market(dates=dates, symbols=("AAA",), bars=(bars,))
+    decisions = (
+        Decision(1, "AAA", 1.0, (1, OPEN_MIN)),
+        Decision(1, "AAA", 1.0, (1, CLOSE_MIN)),
+        Decision(2, "AAA", 1.0, (2, OPEN_MIN)),
+        Decision(2, "AAA", 1.0, (2, CLOSE_MIN)),
+    )
+    fills = (
+        Fill(1, "AAA", 1, 10, 100.0, 100.0, (), 0.0, "open", (1, OPEN_MIN), ("open",)),
+        Fill(2, "AAA", 1, 10, 100.0, 100.0, (), 0.0, "open", (2, OPEN_MIN), ("open",)),
+    )
+    ledger = tuple(LedgerRow(i, 1000.0, (), 1000.0) for i in range(3))
+    base_rec = RunRecord(
+        decisions=decisions,
+        fills=fills,
+        ledger=ledger,
+        metrics=Metrics(0.0, 0.0, 0.0, 0.0, 252.0),
+        initial_cash=1000.0,
+        leverage_allowed=False,
+        slippage_bps=0.0,
+        dividends=(),
+        interest=(),
+    )
+    calls = 0
+
+    def backtest(m: Market) -> RunRecord:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            flipped = tuple(
+                dataclasses.replace(d, weight=0.0) if d.exec_time[1] == OPEN_MIN else d
+                for d in base_rec.decisions
+            )
+            return dataclasses.replace(base_rec, decisions=flipped)
+        if calls == 3:
+            raise RuntimeError("later tau failure")
+        return base_rec
+
+    tally = _samebar(backtest, market, canonical(base_rec), 1, random.Random(0))
+    res = tally.result("F-samebar")
+    assert res.verdict == "FAIL"
+    assert res.detected == 1
+    assert res.live == 1
+    assert res.errors == 1
+    assert res.first_bar in (1, 2)
+    assert "RuntimeError" in res.detail

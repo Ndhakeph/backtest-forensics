@@ -1,15 +1,17 @@
 """The mutant catalogue: planted defects, controls, and two survivors by design.
 
 Each row is a market and a backtest, both built on demand, plus the verdict and the exact
-set of failing probes the certifier should report. The 18 FAIL rows are planted defects.
-Seven rows must pass: B1 and C0a to C3 are controls (C2 and C3 put corporate actions and
-an auxiliary rate in front of the clean engine), and E1 is an equivalent mutant; a FAIL on
-any of the seven is a false alarm. T7 and K1 are real leaks that a black-box certifier
+set of failing probes the certifier should report. The 23 FAIL rows are planted defects
+(18 original plus 5 reviewer-found rows R1 to R5). Nine rows must pass: B1 and C0a to C5
+are controls (C2 and C3 put corporate actions and an auxiliary rate in front of the clean
+engine; C4 and C5 exercise metric conventions), and E1 is an equivalent mutant; a FAIL on
+any of the nine is a false alarm. T7 and K1 are real leaks that a black-box certifier
 cannot see, kept to state its limits honestly.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Literal
@@ -19,6 +21,7 @@ from btforensics.engine import (
     REFERENCE,
     Backtest,
     ExecutionConfig,
+    RunRecord,
     ZMeanReversion,
     adjustment_factors,
     forward_causal,
@@ -51,6 +54,7 @@ class Mutant:
     expected_probes: frozenset[str]
     market: Callable[[], Market]
     backtest: Callable[[], Backtest]
+    reviewer_found: bool = False
 
 
 def _adjusted_closes(market: Market) -> dict[str, Series]:
@@ -115,6 +119,58 @@ def _captured() -> Backtest:
     return make_backtest(CapturedFrame(), ExecutionConfig(zscore="full_sample"))
 
 
+@dataclass(frozen=True, slots=True)
+class FirstFillLeak:
+    """R5: enters on ``enter_bar`` at same_open only if close[ff] > close[ff - 1]."""
+
+    enter_bar: int = 298
+    symbol: str = "AAA"
+    name: str = "first_fill_leak"
+
+    def prepare(self, adj_close: Mapping[str, Series], cfg: ExecutionConfig) -> bool:
+        series = adj_close[self.symbol]
+        b = self.enter_bar
+        return (
+            len(series) > b
+            and b > 0
+            and math.isfinite(series[b])
+            and math.isfinite(series[b - 1])
+            and series[b] > series[b - 1]
+        )
+
+    def decide(self, state: object, t: int, symbols: tuple[str, ...]) -> dict[str, float]:
+        w = 1.0 if bool(state) and t >= self.enter_bar else 0.0
+        return {s: (w if s == self.symbol else 0.0) for s in symbols}
+
+
+def _first_fill_market() -> Market:
+    """``fixture_gbm`` with bar 298 of AAA shaped so close[298] sits just above open[298]."""
+    base = fixture_gbm()
+    b = 298
+    prev = base.bars_of("AAA").close[b - 1]
+    return base.with_values(
+        {
+            ("bar", "AAA", "open", b): prev,
+            ("bar", "AAA", "high", b): prev * 1.002,
+            ("bar", "AAA", "low", b): prev * 0.90,
+            ("bar", "AAA", "close", b): prev * 1.001,
+        }
+    )
+
+
+def _first_fill_backtest() -> Backtest:
+    return make_backtest(FirstFillLeak(), ExecutionConfig(fill_timing="same_open"))
+
+
+def _x4_no_decisions() -> Backtest:
+    inner = make_backtest(ZMeanReversion(), ExecutionConfig(fill_timing="same_close"))
+
+    def wrapped(market: Market) -> RunRecord:
+        return replace(inner(market), decisions=())
+
+    return wrapped
+
+
 LEAK = frozenset({"F-future", "F-truncate", "F-samebar"})
 NONE: frozenset[str] = frozenset()
 C = ExecutionConfig
@@ -128,8 +184,10 @@ def _fail(
     probes: frozenset[str] | set[str],
     market: Callable[[], Market],
     backtest: Callable[[], Backtest],
+    *,
+    reviewer: bool = False,
 ) -> Mutant:
-    return Mutant(mid, cls, title, why, "FAIL", frozenset(probes), market, backtest)
+    return Mutant(mid, cls, title, why, "FAIL", frozenset(probes), market, backtest, reviewer)
 
 
 def _pass(
@@ -396,5 +454,77 @@ CATALOGUE: tuple[Mutant, ...] = (
         "series (G4) can catch it",
         vendor_adjusted,
         _zmr(),
+    ),
+    _fail(
+        "R1",
+        "execution",
+        "close fills sized by same-bar volume",
+        "found by an independent reviewer (18 Dec 2026): close fills read volume[t], which is "
+        "not in close's declared inputs, so perturbing U_close moves them",
+        {"F-samebar"},
+        fixture_gbm,
+        _zmr(C(fill_timing="next_close", cap_volume="same_bar"), cash=5e9),
+        reviewer=True,
+    ),
+    _fail(
+        "R2",
+        "execution",
+        "stop confirmed by the same-bar close",
+        "found by an independent reviewer (18 Dec 2026): an intrabar stop fires only when "
+        "close[t] < stop, reading close[t] outside stop's declared inputs",
+        {"F-samebar"},
+        fixture_stops,
+        _zmr(replace(STOPS_CONFIG, stop_trigger="close_confirmed")),
+        reviewer=True,
+    ),
+    _fail(
+        "R3",
+        "temporal",
+        "same-close fill with decisions stripped",
+        "found by an independent reviewer (18 Dec 2026): X4 without decisions evades F-samebar "
+        "on close fills, so D-declared requires a prior decision for every open or close fill",
+        {"D-declared"},
+        fixture_gbm,
+        _x4_no_decisions,
+        reviewer=True,
+    ),
+    _fail(
+        "R4",
+        "ledger",
+        "positions marked to market at the bar high",
+        "found by an independent reviewer (18 Dec 2026): ledger equity marks holdings at "
+        "high[t] and metrics follow that equity, so only L-equity catches the inflation",
+        {"L-equity"},
+        fixture_gbm,
+        _zmr(C(mark_at="high")),
+        reviewer=True,
+    ),
+    _fail(
+        "R5",
+        "temporal",
+        "first-fill-bar same-open leak",
+        "found by an independent reviewer (18 Dec 2026): enters on the first fill bar ff by "
+        "reading close[ff], which sampling from [ff + 1, n - 1] missed deterministically",
+        {"F-samebar"},
+        _first_fill_market,
+        _first_fill_backtest,
+        reviewer=True,
+    ),
+    _pass(
+        "C4",
+        "control",
+        "reference engine with sample-sd (ddof=1) Sharpe",
+        "ddof=1 Sharpe is a reporting convention, not a defect, so M-recompute accepts it",
+        fixture_gbm,
+        _zmr(C(sharpe_ddof=1)),
+    ),
+    _pass(
+        "C5",
+        "control",
+        "reference engine with initial-cash drawdown peak",
+        "starting the drawdown peak at initial cash is a reporting convention, not a defect, "
+        "so M-recompute accepts it",
+        fixture_gbm,
+        _zmr(C(dd_peak="initial_cash")),
     ),
 )
