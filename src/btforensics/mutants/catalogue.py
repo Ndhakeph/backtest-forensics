@@ -450,8 +450,9 @@ CATALOGUE: tuple[Mutant, ...] = (
         "K1",
         "blind-spot",
         "vendor back-adjusted input",
-        "the vendor adjusted the data before the engine saw it; only a loader check on the raw "
-        "series (G4) can catch it",
+        "the vendor adjusted the data before the engine saw it, so no perturbation of Market "
+        "reaches it; the loader catches it instead (check_raw: every split must show its raw "
+        "price jump, which adjusted data lacks)",
         vendor_adjusted,
         _zmr(),
     ),
