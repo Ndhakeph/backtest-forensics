@@ -112,11 +112,11 @@ def sharpe_excess(rec: RunRecord, market: Market) -> float:
     Reuses ``btforensics.integrity.invariants.recompute_metrics`` rather than trusting
     ``rec.metrics.sharpe``, so metric defects (such as wrong annualisation or omitting
     the risk-free rate) cannot contaminate attribution. Returns ``math.nan`` when the
-    ledger is empty.
+    ledger is empty or excess-return Sharpe is undefined (for example flat equity).
     """
     if not rec.ledger:
         return math.nan
-    return recompute_metrics(rec, market)["sharpe"]
+    return recompute_metrics(rec, market).get("sharpe", math.nan)
 
 
 def run_factorial(
