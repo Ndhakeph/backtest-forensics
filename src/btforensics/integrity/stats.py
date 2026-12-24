@@ -62,3 +62,16 @@ def detection_bound(p_lower: float, r: int) -> float:
     if r < 0:
         raise ValueError(f"r must be non-negative, got {r}")
     return 1.0 - (1.0 - p_lower) ** r
+
+
+def miss_probability(share: float, draws: int) -> float:
+    """Chance that ``draws`` independent draws all miss a leak visible on ``share`` of them.
+
+    This is what a PASS leaves open: at 32 draws a leak that shows on 1% of bars escapes one
+    probe about 72% of the time, and one that shows on 10% of bars about 3%.
+    """
+    if not 0.0 <= share <= 1.0:
+        raise ValueError(f"share={share} must be in [0, 1]")
+    if draws < 0:
+        raise ValueError(f"draws={draws} must be non-negative")
+    return float((1.0 - share) ** draws)

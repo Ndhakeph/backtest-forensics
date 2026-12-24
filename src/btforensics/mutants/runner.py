@@ -93,7 +93,7 @@ def run_catalogue(
         rows_in = tuple(m for m in rows_in if m.id in set(only))
     rows: list[Row] = []
     for m in rows_in:
-        cert = certify(m.backtest(), m.market(), r=r, seed=seed)
+        cert = certify(m.backtest(), m.market(), r=r, seed=seed, costs=m.costs)
         actual = _actual(cert)
         failing = cert.failing()
         rows.append(Row(m, cert, actual, failing, _matches(m, actual, failing)))

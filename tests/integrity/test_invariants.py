@@ -6,9 +6,11 @@ import dataclasses
 import math
 from collections.abc import Mapping
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 
+from btforensics.costs import BrokerageOnly, CostModel, FlatBps, IndiaDelivery
 from btforensics.data import CLOSE_MIN, OPEN_MIN, Market
 from btforensics.engine import ExecutionConfig, RunRecord, ZMeanReversion, make_backtest
 from btforensics.engine.fixtures import (
@@ -28,6 +30,7 @@ from btforensics.integrity.invariants import (
     true_ann_factor,
 )
 from btforensics.integrity.probes import ProbeResult
+from btforensics.mutants.catalogue import ConstantWeights
 
 
 def _run(market: Market, **cfg: object) -> RunRecord:
@@ -57,7 +60,8 @@ def test_clean_record_passes_every_invariant(fixture: object) -> None:
     res = _by_name(check_invariants(_run(market), market))
     assert tuple(res) == INVARIANTS
     for name, r in res.items():
-        assert r.verdict == "PASS", (name, r.detail)
+        assert r.verdict in ("PASS", "N/A"), (name, r.detail)
+        assert r.verdict == "PASS" or name == "L7-income", (name, r.detail)
 
 
 def test_invariant_detects_undebited_fees() -> None:
@@ -219,7 +223,8 @@ def test_nothing_to_check_is_no_evidence() -> None:
     empty = dataclasses.replace(rec, fills=(), ledger=(), dividends=(), interest=())
     res = _by_name(check_invariants(empty, market))
     for name in INVARIANTS:
-        assert res[name].verdict == "NO-EVIDENCE", name
+        want = "N/A" if name in ("L2-fees", "L7-income") else "NO-EVIDENCE"
+        assert res[name].verdict == want, name
 
 
 def _dates(step_days: int, n: int = 30) -> tuple[date, ...]:
@@ -376,3 +381,143 @@ def test_recompute_accepts_ddof1_sharpe_and_initial_cash_drawdown_peak() -> None
     wrong = dataclasses.replace(base, metrics=dataclasses.replace(m_cash, max_drawdown=0.1))
     res_wrong = _by_name(check_invariants(wrong, market))["M-recompute"]
     assert res_wrong.verdict == "FAIL" and "max_drawdown" in res_wrong.detail
+
+
+# ---------------------------------------------------------------- fees, slippage and income
+
+
+def _verdict(rec: RunRecord, market: Market, name: str) -> ProbeResult:
+    return _by_name(check_invariants(rec, market))[name]
+
+
+def test_fee_lines_must_sum_to_the_fee_charged() -> None:
+    market = fixture_gbm()
+    rec = _run(market)
+    k = 3
+    short = dataclasses.replace(rec.fills[k], fees=rec.fills[k].fees[1:-1])
+    broken = dataclasses.replace(rec, fills=(*rec.fills[:k], short, *rec.fills[k + 1 :]))
+    res = _verdict(broken, market, "L2-fees")
+    assert res.verdict == "FAIL" and res.detected == 1 and "lines sum to" in res.detail
+    clean = _verdict(rec, market, "L2-fees")
+    assert clean.verdict == "PASS" and "fee levels not verified" in clean.detail
+
+
+def test_fees_without_lines_or_a_schedule_are_not_applicable() -> None:
+    market = fixture_gbm()
+    rec = make_backtest(ZMeanReversion(), costs=FlatBps(0.0))(market)
+    res = _verdict(rec, market, "L2-fees")
+    assert res.verdict == "N/A" and "not verified" in res.detail
+
+
+def test_a_negative_fee_fails_with_or_without_a_schedule() -> None:
+    market = fixture_gbm()
+    rec = _run(market)
+    rebate = dataclasses.replace(rec.fills[0], fees=(), fee_total=-5.0)
+    broken = dataclasses.replace(rec, fills=(rebate, *rec.fills[1:]))
+    assert _verdict(broken, market, "L2-fees").verdict == "FAIL"
+
+
+def test_the_schedule_is_a_floor_not_an_exact_match() -> None:
+    market = fixture_gbm()
+
+    def against(costs: CostModel) -> ProbeResult:
+        rec = make_backtest(ZMeanReversion(), costs=costs)(market)
+        return _by_name(check_invariants(rec, market, IndiaDelivery()))["L2-fees"]
+
+    assert against(IndiaDelivery()).verdict == "PASS"
+    assert against(IndiaDelivery(brokerage_per_order=Decimal(20))).verdict == "PASS"
+    under = against(BrokerageOnly(Decimal(20)))
+    assert under.verdict == "FAIL" and "the schedule asks" in under.detail
+
+
+def test_declared_slippage_must_be_paid_and_paying_more_is_fine() -> None:
+    market = fixture_gbm()
+    rec = _run(market, slippage_bps=5.0)
+    assert _verdict(dataclasses.replace(rec, slippage_bps=6.0), market, "L6-adverse").detected == (
+        len(rec.fills)
+    )
+    assert _verdict(dataclasses.replace(rec, slippage_bps=4.0), market, "L6-adverse").verdict == (
+        "PASS"
+    )
+
+
+def test_an_open_fill_referenced_to_yesterdays_close_breaks_range() -> None:
+    """A stale price is usually still inside the bar, so the range alone would miss it."""
+    market = fixture_gbm()
+    rec = _run(market)
+    inside = 0
+    for k, f in enumerate(rec.fills):
+        bars = market.bars_of(f.symbol)
+        stale = bars.close[f.bar - 1]
+        if not bars.low[f.bar] < stale < bars.high[f.bar]:
+            continue
+        inside += 1
+        moved = dataclasses.replace(f, ref_price=stale, price=stale)
+        res = _verdict(
+            dataclasses.replace(rec, fills=(*rec.fills[:k], moved, *rec.fills[k + 1 :])),
+            market,
+            "L4-range",
+        )
+        assert res.verdict == "FAIL" and res.detected == 1 and "printed" in res.detail
+        if inside == 3:
+            return
+    raise AssertionError("no stale price fell inside its bar")
+
+
+def test_income_is_checked_against_the_market_not_the_record() -> None:
+    market = fixture_split()
+    rec = make_backtest(ConstantWeights())(market)
+    assert rec.dividends
+    clean = _verdict(rec, market, "L7-income")
+    assert clean.verdict == "PASS" and clean.live == 1
+    (bar, sym, amount), *rest = rec.dividends
+    assert not rest
+    for wrong in (((bar, sym, 2 * amount),), (), ((bar, sym, amount), (bar + 1, sym, amount))):
+        res = _verdict(dataclasses.replace(rec, dividends=wrong), market, "L7-income")
+        assert res.verdict == "FAIL" and "dividend credited" in res.detail, wrong
+
+
+def test_interest_has_a_ceiling_and_needs_a_published_rate() -> None:
+    market = fixture_rate()
+    rec = _run(market)
+    assert rec.interest and _verdict(rec, market, "L7-income").verdict == "PASS"
+    lower = dataclasses.replace(rec, interest=tuple((b, a * 252 / 365) for b, a in rec.interest))
+    assert _verdict(lower, market, "L7-income").verdict == "PASS"
+    double = dataclasses.replace(rec, interest=tuple((b, a * 2) for b, a in rec.interest))
+    res = _verdict(double, market, "L7-income")
+    assert res.verdict == "FAIL" and "the published rate allows" in res.detail
+    no_rate = _verdict(rec, fixture_gbm(), "L7-income")
+    assert no_rate.detected == len(rec.interest) and "no published rate" in no_rate.detail
+
+
+# ---------------------------------------------------------------- fills follow decisions
+
+
+@pytest.mark.parametrize("weight", [0.0, 0.2, 1.0])
+def test_constant_dummy_decisions_do_not_explain_real_fills(weight: float) -> None:
+    market = fixture_gbm()
+    for timing in ("same_close", "next_open"):
+        rec = _run(market, fill_timing=timing)
+        dummy = dataclasses.replace(
+            rec, decisions=tuple(dataclasses.replace(d, weight=weight) for d in rec.decisions)
+        )
+        res = _verdict(dummy, market, "D-declared")
+        assert res.verdict == "FAIL" and "the decision in force" in res.detail, (timing, weight)
+        assert _verdict(rec, market, "D-declared").verdict == "PASS"
+
+
+def test_a_non_finite_decision_weight_explains_no_fill() -> None:
+    market = fixture_gbm()
+    rec = _run(market)
+    broken = dataclasses.replace(
+        rec, decisions=tuple(dataclasses.replace(d, weight=NAN) for d in rec.decisions)
+    )
+    assert _verdict(broken, market, "D-declared").detected == len(rec.fills)
+
+
+def test_decision_targets_follow_a_split() -> None:
+    """On the ex-date the held count jumps 1:5 and the previous close is on the old scale."""
+    market = fixture_split()
+    rec = make_backtest(ConstantWeights())(market)
+    assert any(f.bar == 150 and f.symbol == "AAA" for f in rec.fills)
+    assert _verdict(rec, market, "D-declared").verdict == "PASS"

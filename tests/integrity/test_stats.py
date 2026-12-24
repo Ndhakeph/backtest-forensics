@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from btforensics.integrity import stats
-from btforensics.integrity.stats import clopper_pearson, detection_bound
+from btforensics.integrity.stats import clopper_pearson, detection_bound, miss_probability
 
 
 @pytest.mark.parametrize(
@@ -82,3 +82,13 @@ def test_detection_bound() -> None:
     assert detection_bound(0.0, 5) == 0.0
     assert detection_bound(0.5, 0) == 0.0
     assert detection_bound(1.0, 3) == 1.0
+
+
+def test_miss_probability_complements_the_detection_bound() -> None:
+    for share in (0.0, 0.01, 0.1, 1.0):
+        for draws in (0, 1, 32):
+            want = 1.0 - detection_bound(share, draws)
+            assert miss_probability(share, draws) == pytest.approx(want, abs=1e-12)
+    for args in ((-0.1, 3), (1.1, 3), (math.nan, 3), (0.5, -1)):
+        with pytest.raises(ValueError):
+            miss_probability(*args)

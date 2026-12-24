@@ -1,24 +1,42 @@
-"""The certificate: five causal probes plus eight invariants, one verdict.
+"""The certificate: five causal probes plus ten invariants, one verdict.
 
 The certifier's only input is ``Backtest = Callable[[Market], RunRecord]``. It runs the
 backtest once on the market as given (the baseline; an exception there propagates), then
 perturbs data printing at or after each sampled instant and compares records (see
 ``probes``), and checks the baseline's ledger and metrics (see ``invariants``).
 
+The probes compare runs with each other, so they mean nothing for a backtest that changes
+between two runs on the same data. The baseline is therefore run twice, and a difference
+raises ``NotRepeatable`` instead of being misread as a leak.
+
 Overall verdict: FAIL if any item fails; PASS if every applicable item passes; else
-NO-EVIDENCE. N/A items (no aux series, no corporate actions, leverage allowed) are skipped.
+NO-EVIDENCE. N/A items (no aux series, no corporate actions, leverage allowed, no income or
+fee lines to compare) are skipped.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from btforensics.costs import CostModel
 from btforensics.data import Market
-from btforensics.engine.record import Backtest
+from btforensics.engine.record import Backtest, RunRecord
 from btforensics.integrity.invariants import check_invariants
-from btforensics.integrity.probes import ProbeResult, Verdict, run_probes
+from btforensics.integrity.probes import ProbeResult, Verdict, canonical, run_probes
 
-__all__ = ["Certificate", "ProbeResult", "Verdict", "certify", "overall"]
+__all__ = [
+    "Certificate",
+    "NotRepeatable",
+    "ProbeResult",
+    "Verdict",
+    "certify",
+    "certify_run",
+    "overall",
+]
+
+
+class NotRepeatable(ValueError):
+    """Two runs of the backtest on the same market gave different records."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,12 +63,40 @@ def overall(results: tuple[ProbeResult, ...]) -> Verdict:
     return "NO-EVIDENCE"
 
 
-def certify(backtest: Backtest, market: Market, *, r: int = 32, seed: int = 0) -> Certificate:
-    """Certify one backtest on one market with r samples per probe from ``Random(seed)``."""
+def certify_run(
+    backtest: Backtest,
+    market: Market,
+    *,
+    r: int = 32,
+    seed: int = 0,
+    costs: CostModel | None = None,
+) -> tuple[Certificate, RunRecord]:
+    """``certify``, also returning the baseline record the certificate is about."""
     if r < 1:
         raise ValueError(f"r={r} must be at least 1")
     baseline = backtest(market)
+    if canonical(backtest(market)).full != canonical(baseline).full:
+        raise NotRepeatable(
+            "two runs on the same market gave different records, so perturbed runs cannot be "
+            "compared; fix the random seed or remove state kept between runs"
+        )
     results = run_probes(backtest, market, baseline, r=r, seed=seed) + check_invariants(
-        baseline, market
+        baseline, market, costs
     )
-    return Certificate(results, overall(results), seed, r)
+    return Certificate(results, overall(results), seed, r), baseline
+
+
+def certify(
+    backtest: Backtest,
+    market: Market,
+    *,
+    r: int = 32,
+    seed: int = 0,
+    costs: CostModel | None = None,
+) -> Certificate:
+    """Certify one backtest on one market with r samples per probe from ``Random(seed)``.
+
+    ``costs`` is the fee schedule the backtest should have paid. Without it, L2-fees checks
+    only that itemised fees add up.
+    """
+    return certify_run(backtest, market, r=r, seed=seed, costs=costs)[0]
