@@ -93,7 +93,7 @@ TRAIL = ExecutionConfig(stop_pct=0.01, stop_trail="same_bar_high")
 
 @pytest.mark.slow
 def test_f02_a_stop_lifted_by_the_same_bars_high_is_caught() -> None:
-    assert certify(make_backtest(RSI, TRAIL), fixture_gbm()).verdict == "FAIL"
+    assert certify(make_backtest(RSI, TRAIL), fixture_gbm(), sweep=40).verdict == "FAIL"
 
 
 @pytest.mark.slow
@@ -103,7 +103,7 @@ def test_f02_a_trailing_stop_on_earlier_highs_passes(fixture: object) -> None:
     cfg = replace(TRAIL, stop_trail="prior_high", target_pct=0.04)
     for order in ("stop_first", "target_first"):
         backtest = make_backtest(RSI, replace(cfg, intrabar=order))
-        assert certify(backtest, fixture()).verdict == "PASS"
+        assert certify(backtest, fixture(), sweep=40).verdict == "PASS"
 
 
 def test_f02_a_stop_cannot_sell_above_the_open_nor_a_target_below_it() -> None:
@@ -197,7 +197,7 @@ def test_f06_cash_below_zero_inside_the_day_fails_solvency() -> None:
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_f07_close_fills_after_an_intrabar_stop_are_not_a_leak(seed: int) -> None:
     cfg = ExecutionConfig(fill_timing="next_close", stop_pct=0.03, target_pct=0.06)
-    cert = certify(make_backtest(RSI, cfg), fixture_gbm(), seed=seed)
+    cert = certify(make_backtest(RSI, cfg), fixture_gbm(), seed=seed, sweep=40)
     assert cert.verdict == "PASS", cert.failing()
 
 
@@ -206,7 +206,7 @@ def test_f07_a_close_fill_sized_by_its_own_volume_is_still_caught_with_stops() -
     cfg = ExecutionConfig(
         fill_timing="next_close", stop_pct=0.03, target_pct=0.06, cap_volume="same_bar"
     )
-    cert = certify(make_backtest(RSI, cfg, initial_cash=5e9), fixture_gbm())
+    cert = certify(make_backtest(RSI, cfg, initial_cash=5e9), fixture_gbm(), sweep=40)
     assert "F-samebar" in cert.failing()
 
 
@@ -224,14 +224,14 @@ def _bounded(inner: Backtest) -> Backtest:
 
 @pytest.mark.slow
 def test_f08_an_engine_that_drops_the_unfillable_last_decision_passes() -> None:
-    cert = certify(_bounded(make_backtest(RSI)), fixture_gbm())
+    cert = certify(_bounded(make_backtest(RSI)), fixture_gbm(), sweep=40)
     assert cert.verdict == "PASS", cert.failing()
 
 
 @pytest.mark.slow
 def test_f08_the_same_engine_still_fails_when_it_leaks() -> None:
     leaky = make_backtest(ZMeanReversion(), ExecutionConfig(signal_shift=-1))
-    assert "F-future" in certify(_bounded(leaky), fixture_gbm()).failing()
+    assert "F-future" in certify(_bounded(leaky), fixture_gbm(), sweep=40).failing()
 
 
 # ------------------------------------------------------------ F-09: float noise in statutory fees
@@ -475,8 +475,8 @@ def test_b20_a_fill_larger_than_the_bars_volume_fails() -> None:
 def test_b30_a_target_filled_at_the_days_high_is_caught() -> None:
     honest = ExecutionConfig(stop_pct=0.06, target_pct=0.02)
     greedy = replace(honest, target_fill="at_high")
-    assert certify(make_backtest(RSI, honest), fixture_gbm()).verdict == "PASS"
-    assert "F-samebar" in certify(make_backtest(RSI, greedy), fixture_gbm()).failing()
+    assert certify(make_backtest(RSI, honest), fixture_gbm(), sweep=40).verdict == "PASS"
+    assert "F-samebar" in certify(make_backtest(RSI, greedy), fixture_gbm(), sweep=40).failing()
 
 
 def _breakout(market: Market, *, at_open: bool = False) -> RunRecord:

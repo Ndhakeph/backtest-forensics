@@ -294,7 +294,7 @@ def test_strategy_produces_fills_and_conserves_cash_on_gbm(strategy: Strategy) -
 
 @pytest.mark.parametrize("strategy", CASE_STRATEGIES, ids=lambda s: s.name)
 def test_strategy_certified_on_gbm(strategy: Strategy) -> None:
-    cert = certify(make_backtest(strategy), fixture_gbm(), r=8)
+    cert = certify(make_backtest(strategy), fixture_gbm(), r=8, sweep=20)
     assert cert.verdict != "FAIL", f"{strategy.name} failed certification: {cert.failing()}"
 
 

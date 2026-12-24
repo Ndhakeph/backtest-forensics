@@ -136,7 +136,7 @@ def test_controls_exercise_actions_and_aux(mid: str, fixture: object, probe: str
     m = {x.id: x for x in CATALOGUE}[mid]
     assert (m.cls, m.expected) == ("control", "PASS")
     assert m.market() is fixture()  # type: ignore[operator]
-    c = certify(m.backtest(), m.market(), r=32, seed=0)
+    c = certify(m.backtest(), m.market(), r=32, seed=0, sweep=40)
     res = {p.probe: p for p in c.results}[probe]
     assert c.verdict == "PASS"
     assert res.verdict == "PASS" and res.live > 0, res.detail
@@ -177,8 +177,8 @@ def test_t5_probe_set_follows_the_price_level_not_the_defect() -> None:
     announced; at Rs 600 it clears the filter and the leak moves to future corruption."""
     t5 = {m.id: m for m in CATALOGUE}["T5"]
     assert _split_from(SPLIT_START) == fixture_split()
-    low = certify(t5.backtest(), _split_from(SPLIT_START), r=32, seed=0)
-    high = certify(t5.backtest(), _split_from(600.0), r=32, seed=0)
+    low = certify(t5.backtest(), _split_from(SPLIT_START), r=32, seed=0, sweep=40)
+    high = certify(t5.backtest(), _split_from(600.0), r=32, seed=0, sweep=40)
     assert low.failing() == t5.expected_probes == {"F-actions", "F-truncate", "F-sweep"}
     assert high.failing() == {"F-future"}
     assert "price level" in t5.why and "Rs 50 filter" in t5.why

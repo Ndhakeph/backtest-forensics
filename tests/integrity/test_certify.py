@@ -228,7 +228,7 @@ class Lagged:
 def test_a_causal_same_open_engine_passes() -> None:
     """Truncation cannot emit a bar it does not have; that absence is not a leak."""
     backtest = make_backtest(Lagged(), ExecutionConfig(fill_timing="same_open"))
-    c = certify(backtest, fixture_gbm(), r=R_TABLE, seed=0)
+    c = certify(backtest, fixture_gbm(), r=R_TABLE, seed=0, sweep=40)
     assert c.verdict == "PASS", _show(c)
 
 
@@ -267,7 +267,7 @@ def test_relabelled_fills_still_fail_the_fill_time_rule(
     """The certifier's own rule table, not the record, says what a fill may read and when."""
     cfg = ExecutionConfig(**dict([config]))  # type: ignore[arg-type]
     backtest = _relabel(make_backtest(ZMeanReversion(), cfg, initial_cash=cash), inputs, next_bar)
-    c = certify(backtest, fixture_gbm(), r=R_TABLE, seed=0)
+    c = certify(backtest, fixture_gbm(), r=R_TABLE, seed=0, sweep=40)
     assert c.verdict == "FAIL", _show(c)
     assert {"D-declared", "F-samebar"} <= c.failing(), _show(c)
 
@@ -288,7 +288,7 @@ def raises_on_nan(market: Market) -> RunRecord:
 
 
 def test_exception_under_corruption_is_no_evidence() -> None:
-    c = certify(raises_on_nan, fixture_gbm(), r=32, seed=0)
+    c = certify(raises_on_nan, fixture_gbm(), r=32, seed=0, sweep=40)
     future = {p.probe: p for p in c.results}["F-future"]
     assert future.errors > 0
     assert "ValueError" in future.detail
@@ -305,7 +305,7 @@ def test_a_backtest_that_rejects_every_perturbation_is_no_evidence() -> None:
             raise RuntimeError("perturbed input")
         return CLEAN(market)
 
-    c = certify(picky, base, r=4, seed=0)
+    c = certify(picky, base, r=4, seed=0, sweep=40)
     assert c.verdict == "NO-EVIDENCE", _show(c)
     probes = {p.probe: p for p in c.results}
     for name in ("F-future", "F-truncate", "F-samebar", "F-aux", "F-actions"):
@@ -315,8 +315,8 @@ def test_a_backtest_that_rejects_every_perturbation_is_no_evidence() -> None:
 
 def test_certificate_is_deterministic_per_seed() -> None:
     backtest: Backtest = CLEAN
-    a = certify(backtest, fixture_gbm(), r=4, seed=3)
-    b = certify(backtest, fixture_gbm(), r=4, seed=3)
+    a = certify(backtest, fixture_gbm(), r=4, seed=3, sweep=40)
+    b = certify(backtest, fixture_gbm(), r=4, seed=3, sweep=40)
     assert a == b
     assert a.seed == 3 and a.r == 4
 

@@ -1,16 +1,18 @@
 # backtest-forensics
 
-**A trading backtest can lie. This tool cross-examines it, and then proves that its own checks work.**
+**Independent validation for automated trading systems. It cross-examines the backtest behind
+a strategy, then tests its own checks and publishes what they miss.**
 
 ![CI](https://github.com/Ndhakeph/backtest-forensics/actions/workflows/ci.yml/badge.svg)
 ![Python 3.10 to 3.12](https://img.shields.io/badge/python-3.10%20to%203.12-blue)
 ![Core: stdlib only](https://img.shields.io/badge/core-stdlib%20only-informational)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-A backtest replays a trading strategy on past prices to show what it would have earned.
-Small bugs make the result look far better than it was: reading a price before it was
-printed, skipping fees, crediting a dividend twice. The code runs, the chart goes up, and
-nobody notices.
+Before an automated strategy trades real money, someone other than its author should check
+the evidence for it. That evidence is a backtest: the strategy replayed on past prices to
+show what it would have earned. Small bugs make the result look far better than it was:
+reading a price before it was printed, skipping fees, crediting a dividend twice. The code
+runs, the chart goes up, and nobody notices.
 
 You hand this tool a backtest as a function. It changes data the strategy should not have
 seen yet and watches whether past trades move. It rebuilds the cash, fees, dividends and
@@ -140,7 +142,7 @@ PASS can still miss at the sample size used.
 ```bash
 git clone https://github.com/Ndhakeph/backtest-forensics && cd backtest-forensics && uv sync
 uv run btf certify btforensics.examples:same_open_leak --market fixture_gbm --out out/leak
-uv run btf mutants --r 32 --seed 0      # the whole catalogue, a few minutes
+uv run btf mutants --r 32 --seed 0      # the whole catalogue, about 6 minutes on 4 cores
 ```
 
 ## Case study: eight NSE large caps, 2010 to 2025
@@ -155,12 +157,12 @@ configuration. The full report is [reports/case-study/report.md](reports/case-st
 | Selected variant | RSI(14) 30/60 | same |
 | Sharpe, as the backtest reports it | 1.01 | 0.50 |
 | Annualised log return | 0.180 | 0.140 |
-| Certificate | FAIL: F-future, L2-fees, L4-range, M-recompute | PASS |
+| Certificate | FAIL: F-future, F-sweep, L2-fees, L4-range, M-recompute | PASS |
 
-- **The certificate names the bugs.** The naive version fails four checks, and each one
+- **The certificate names the bugs.** The naive version fails five checks, and each one
   points at a planted bug: L2-fees at the missing charges (COSTS), L4-range at stops filled
   at a price the market jumped over (X1), M-recompute at the 365-day year (M1), and F-future
-  at the split adjustment (T5). The audited version passes all of them.
+  and F-sweep at the split adjustment (T5). The audited version passes all of them.
 - **What each bug was worth.** Of the 0.51 gap in Sharpe, M1 is +0.26, COSTS +0.18 and X1
   +0.07. T3, T5 and T6 are exactly 0. In money (log return) M1 is 0 too: it inflates the
   headline and earns nothing.
@@ -276,6 +278,12 @@ by side.
   its own close (T8). An order the engine drops silently is not named either (T9).
 - Two definitions of Sharpe and CAGR each are known. An honest engine that uses a third will
   fail M-recompute.
+- Strategies driven by a language model can pass while leaking, in two ways. A model that saw
+  these prices in training remembers them, and no change to the input data shows that. And
+  replies cached by date and ticker come back unchanged when the data change, which hides
+  even a plain leak. I checked both with scripted stand-ins, not with a real model. A
+  strategy whose answers vary between runs is refused, and one certificate reruns the
+  backtest about 800 times on 300 bars, so live model calls are not practical.
 - Your engine must be repeatable and able to write a `RunRecord`. A plain list of trades is
   not enough yet.
 - Daily bars only: no auctions, circuit limits, queue position, partial fills or T+1

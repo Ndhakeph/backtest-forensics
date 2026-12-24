@@ -2,8 +2,9 @@
   "inputs": {
     "manifest_path": "data/manifest.json",
     "manifest_sha256": "f0fc4a41ab5485dd043be42c5f6fd0274a729af007b4256a5aca5436c564b212",
-    "commit": "b72ad92",
+    "commit": "38008d5",
     "r": 32,
+    "sweep": 256,
     "seed": 0,
     "rf": 0.065,
     "symbols": [
@@ -107,6 +108,7 @@
     "verdict": "FAIL",
     "failing": [
       "F-future",
+      "F-sweep",
       "L2-fees",
       "L4-range",
       "M-recompute"
@@ -146,28 +148,28 @@
         "probe": "F-samebar",
         "verdict": "PASS",
         "samples": 32,
-        "live": 30,
+        "live": 32,
         "detected": 0,
         "errors": 0,
         "first_bar": null,
-        "detail": "detected/live by kind: a 0/24, b 0/25, c 0/17",
+        "detail": "detected/live by kind: a 0/27, b 0/27, c 0/23, d 0/23",
         "ci": [
           0.0,
-          0.11570330822202801
+          0.10888116067935316
         ]
       },
       {
         "probe": "F-aux",
         "verdict": "PASS",
         "samples": 32,
-        "live": 15,
+        "live": 16,
         "detected": 0,
         "errors": 0,
         "first_bar": null,
-        "detail": "detected/live by kind: rf 0/15",
+        "detail": "detected/live by kind: rf 0/16",
         "ci": [
           0.0,
-          0.21801936091053398
+          0.20590721420782304
         ]
       },
       {
@@ -178,11 +180,22 @@
         "detected": 0,
         "errors": 0,
         "first_bar": null,
-        "detail": "detected/live by kind: alter 0/18, drop 0/14",
+        "detail": "detected/live by kind: alter 0/15, drop 0/17",
         "ci": [
           0.0,
           0.10888116067935316
         ]
+      },
+      {
+        "probe": "F-sweep",
+        "verdict": "FAIL",
+        "samples": 256,
+        "live": 256,
+        "detected": 67,
+        "errors": 0,
+        "first_bar": 14,
+        "detail": "256 of 3949 bars tested; detected/live by kind: close 0/256, exit 4/18, open 67/256",
+        "ci": null
       },
       {
         "probe": "L1-cash",
@@ -231,13 +244,13 @@
         "verdict": "FAIL",
         "samples": 4899,
         "live": 4899,
-        "detected": 7,
+        "detected": 31,
         "errors": 0,
-        "first_bar": 408,
-        "detail": "7 of 4899 break; INFY.NS bar 408 stop at 2325.5994186 outside [2170.514297606422, 2275.1370000009997]",
+        "first_bar": 401,
+        "detail": "31 of 4899 break; INFY.NS bar 401 stop fills at 2376.1875, better than the open 2351.0",
         "ci": [
-          0.0005746639368674283,
-          0.0029417740627608606
+          0.0043033785471898334,
+          0.00896991188369516
         ]
       },
       {
@@ -364,28 +377,28 @@
         "probe": "F-samebar",
         "verdict": "PASS",
         "samples": 32,
-        "live": 30,
+        "live": 32,
         "detected": 0,
         "errors": 0,
         "first_bar": null,
-        "detail": "detected/live by kind: a 0/24, b 0/25, c 0/17",
+        "detail": "detected/live by kind: a 0/27, b 0/27, c 0/23, d 0/23",
         "ci": [
           0.0,
-          0.11570330822202801
+          0.10888116067935316
         ]
       },
       {
         "probe": "F-aux",
         "verdict": "PASS",
         "samples": 32,
-        "live": 15,
+        "live": 16,
         "detected": 0,
         "errors": 0,
         "first_bar": null,
-        "detail": "detected/live by kind: rf 0/15",
+        "detail": "detected/live by kind: rf 0/16",
         "ci": [
           0.0,
-          0.21801936091053398
+          0.20590721420782304
         ]
       },
       {
@@ -396,11 +409,22 @@
         "detected": 0,
         "errors": 0,
         "first_bar": null,
-        "detail": "detected/live by kind: alter 0/18, drop 0/14",
+        "detail": "detected/live by kind: alter 0/15, drop 0/17",
         "ci": [
           0.0,
           0.10888116067935316
         ]
+      },
+      {
+        "probe": "F-sweep",
+        "verdict": "PASS",
+        "samples": 256,
+        "live": 256,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "256 of 3949 bars tested; detected/live by kind: close 0/256, exit 0/22, open 0/256",
+        "ci": null
       },
       {
         "probe": "L1-cash",

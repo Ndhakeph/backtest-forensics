@@ -386,10 +386,10 @@ def broken() -> dict[str, tuple[str, Backtest]]:
     }
 
 
-def score(job: tuple[str, str, int, int]) -> tuple[str, str, str, str]:
+def score(job: tuple[str, str, int, int], sweep: int | None = None) -> tuple[str, str, str, str]:
     group, name, r, seed = job
     fixture, backtest = (honest() if group == "honest" else broken())[name]
-    cert = certify(backtest, FIXTURES[fixture](), r=r, seed=seed)
+    cert = certify(backtest, FIXTURES[fixture](), r=r, seed=seed, sweep=sweep)
     return group, name, cert.verdict, ", ".join(sorted(cert.failing())) or "-"
 
 
