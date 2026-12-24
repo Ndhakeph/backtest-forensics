@@ -115,3 +115,16 @@ it says.
   - the split-jump check scaled to the split size;
   - the CSCV noise floor;
   - RSI on flat prices.
+
+## Amendments (after the 18 Dec 2026 run)
+- 24 Dec 2026, a stricter certifier; no change to the universe, grid, selection rule,
+  engine, costs, thresholds or verdict:
+  - ten invariants instead of eight, so the fee check that this document listed as not
+    implemented now exists (L2-fees), and dividends and interest are recomputed (L7-income);
+  - the naive winner is certified against the dated fee schedule, so its certificate can
+    show the COSTS defect as well;
+  - the audited configuration of the same variant gets its own certificate.
+
+  The committed report predates this amendment (commit 5a6f686). Its Sharpe, attribution,
+  DSR and PBO do not depend on the certifier. Its certificate will change when the study is
+  rerun.
