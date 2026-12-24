@@ -298,7 +298,7 @@ by side.
 ## Reproduce everything
 
 ```bash
-make check        # ruff, mypy --strict, 572 tests (98.6% coverage), provenance scan
+make check        # ruff, mypy --strict, 572 tests (98.0% coverage), provenance scan
 make mutants      # the 55-row catalogue
 make stress       # the honest and broken backtests outside it
 make real-engine  # honest runs on Backtesting.py
