@@ -1,7 +1,7 @@
 # Case Study Report: Naive vs Audited Backtest
 
 - Manifest: `data/manifest.json` (SHA-256: `f0fc4a41ab5485dd043be42c5f6fd0274a729af007b4256a5aca5436c564b212`)
-- Commit: `5a6f686`
+- Commit: `b72ad92`
 - Range: 2010-01-04 to 2025-12-31 (3949 trading days)
 - Grid size: N = 15 declared variants; certifier r = 32, seed = 0; baseline rf = 6.50%
 
@@ -41,23 +41,48 @@
 ## Certificate
 
 - Overall verdict: **FAIL** (r = 32, seed = 0)
-- Failing probes/invariants: F-future, L4-range, M-recompute
+- Failing probes/invariants: F-future, L2-fees, L4-range, M-recompute
 
 | Probe | Verdict | Detected / Live | Samples | Errors | First bar | Detail |
 |---|---|---:|---:|---:|---:|---|
 | F-future | FAIL | 13/32 | 32 | 0 | 14 | detected/live by kind: nan 7/7, reverse 0/6, shuffle 0/8, x100 0/4, zero 6/7 |
 | F-truncate | PASS | 0/32 | 32 | 0 | - | detected/live by kind: cut 0/32 |
-| F-samebar | PASS | 0/32 | 32 | 0 | - | detected/live by kind: a 0/32 |
-| F-aux | PASS | 0/12 | 32 | 0 | - | detected/live by kind: rf 0/12 |
-| F-actions | PASS | 0/32 | 32 | 0 | - | detected/live by kind: alter 0/20, drop 0/12 |
+| F-samebar | PASS | 0/30 | 32 | 0 | - | detected/live by kind: a 0/24, b 0/25, c 0/17 |
+| F-aux | PASS | 0/15 | 32 | 0 | - | detected/live by kind: rf 0/15 |
+| F-actions | PASS | 0/32 | 32 | 0 | - | detected/live by kind: alter 0/18, drop 0/14 |
 | L1-cash | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break |
+| L2-fees | FAIL | 2340/4899 | 4899 | 0 | 15 | 2340 of 4899 break; LT.NS bar 15: charged 20.00, the schedule asks 1392.98 |
 | L3-solvency | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break; lowest cash 1.5714626234786822 |
 | L4-range | FAIL | 7/4899 | 4899 | 0 | 408 | 7 of 4899 break; INFY.NS bar 408 stop at 2325.5994186 outside [2170.514297606422, 2275.1370000009997] |
 | L5-position | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break |
 | L6-adverse | PASS | 0/4899 | 4899 | 0 | - | 0 of 4899 break |
+| L7-income | PASS | 0/3981 | 3981 | 0 | - | 0 of 3981 break |
 | L-equity | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break |
 | M-recompute | FAIL | 3/5 | 5 | 0 | - | 3 of 5 metrics differ; cagr reported 0.29824713855496077 vs 0.19746595065119737, sharpe reported 1.01332326389257 vs 0.7302000296853385 or 0.7301075700420826, ann_factor reported 365.0 vs 252.0 |
 | D-declared | PASS | 0/4899 | 4899 | 0 | - | 0 of 4899 break |
+
+## Certificate of the audited configuration
+
+- Overall verdict: **PASS** (r = 32, seed = 0)
+- Failing probes/invariants: none
+
+| Probe | Verdict | Detected / Live | Samples | Errors | First bar | Detail |
+|---|---|---:|---:|---:|---:|---|
+| F-future | PASS | 0/32 | 32 | 0 | - | detected/live by kind: nan 0/7, reverse 0/6, shuffle 0/8, x100 0/4, zero 0/7 |
+| F-truncate | PASS | 0/32 | 32 | 0 | - | detected/live by kind: cut 0/32 |
+| F-samebar | PASS | 0/30 | 32 | 0 | - | detected/live by kind: a 0/24, b 0/25, c 0/17 |
+| F-aux | PASS | 0/15 | 32 | 0 | - | detected/live by kind: rf 0/15 |
+| F-actions | PASS | 0/32 | 32 | 0 | - | detected/live by kind: alter 0/18, drop 0/14 |
+| L1-cash | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break |
+| L2-fees | PASS | 0/4848 | 4848 | 0 | - | 0 of 4848 break |
+| L3-solvency | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break; lowest cash 0.6655823832538231 |
+| L4-range | PASS | 0/4848 | 4848 | 0 | - | 0 of 4848 break |
+| L5-position | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break |
+| L6-adverse | PASS | 0/4848 | 4848 | 0 | - | 0 of 4848 break |
+| L7-income | PASS | 0/3981 | 3981 | 0 | - | 0 of 3981 break |
+| L-equity | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break |
+| M-recompute | PASS | 0/5 | 5 | 0 | - | 0 of 5 metrics differ |
+| D-declared | PASS | 0/4848 | 4848 | 0 | - | 0 of 4848 break |
 
 ## Attribution
 
@@ -227,4 +252,3 @@
 - Constant risk-free rate: 6.5% default with 5.0% and 8.0% sensitivity; the 91-day T-bill series is not used.
 - Daily bars only: intraday stop/target ordering is not observed and is bounded by the intrabar interval.
 - Market microstructure omitted: no opening/closing auctions, circuit limits, or T+1 settlement mechanics.
-- The fee reconciliation invariant is not implemented.

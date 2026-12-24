@@ -125,6 +125,7 @@ it says.
     show the COSTS defect as well;
   - the audited configuration of the same variant gets its own certificate.
 
-  The committed report predates this amendment (commit 5a6f686). Its Sharpe, attribution,
-  DSR and PBO do not depend on the certifier. Its certificate will change when the study is
-  rerun.
+  Rerun on 24 Dec 2026 at commit b72ad92, on the same data files (SHA-256 in
+  `data/manifest.json`). The verdict and every Sharpe, attribution, DSR and PBO figure match
+  the first run (commit 5a6f686) to rounding error. The naive certificate gains L2-fees, and
+  the audited one passes every check.

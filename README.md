@@ -38,6 +38,14 @@ days in a year (M1); most of the rest is missing fees (COSTS).*
 The blind number is the one to quote for detection. The 27 of 27 is a regression suite: nine
 of those bugs got past an earlier version and are caught because I then fixed it.
 
+**Words used below.** A *fill* is one simulated trade. *Look-ahead* means using information
+before it existed. *Sharpe ratio* is return per unit of risk. *Deflated Sharpe Ratio* (DSR) is
+the probability that the true Sharpe beats what the best of that many unskilled strategies
+would show by luck.
+*Shapley values* split a total fairly between causes that interact. Codes such as T5 or
+L2-fees name one planted bug or one check; [docs/methodology.md](docs/methodology.md)
+explains them all.
+
 ## The one rule
 
 Every price and every event carries the time it printed: the open at 09:15, the high,
@@ -141,25 +149,25 @@ configuration. The full report is [reports/case-study/report.md](reports/case-st
 | Selected variant | RSI(14) 30/60 | same |
 | Sharpe, as the backtest reports it | 1.01 | 0.50 |
 | Annualised log return | 0.180 | 0.140 |
-| Certificate | FAIL: F-future, L4-range, M-recompute | |
+| Certificate | FAIL: F-future, L2-fees, L4-range, M-recompute | PASS |
 
-- **Attribution of the 0.51 Sharpe gap:** M1 (a 365-day year) +0.26, COSTS (brokerage
-  only, no statutory charges) +0.18, X1 (gapped stops filled at the stop) +0.07.
-  T3, T5 and T6 are exactly 0. In money terms (log return) M1 is 0 too: it inflates the
+- **The certificate names the bugs.** The naive version fails four checks, and each one
+  points at a planted bug: L2-fees at the missing charges (COSTS), L4-range at stops filled
+  at a price the market jumped over (X1), M-recompute at the 365-day year (M1), and F-future
+  at the split adjustment (T5). The audited version passes all of them.
+- **What each bug was worth.** Of the 0.51 gap in Sharpe, M1 is +0.26, COSTS +0.18 and X1
+  +0.07. T3, T5 and T6 are exactly 0. In money (log return) M1 is 0 too: it inflates the
   headline and earns nothing.
-- **T5 is the interesting one.** Switching it off alone makes F-future pass (13 of 32
-  samples detect it; 0 of 32 without it). It is a genuine look-ahead, since the dividend
-  back-adjustment uses later closes, and it costs these strategies nothing, because every
-  signal here ignores a uniform price scale.
-- **Verdict: no evidence of edge after costs.** DSR 0.65 against a 0.95 threshold at the
-  15 declared trials; it stays below 0.95 under every sensitivity (effective trial counts
-  of 2.3 and 6.9, trial-Sharpe variance halved or doubled). PBO is low (0.05), so the
-  in-sample ranking did hold up out of sample; the winner just is not strong enough to
-  survive the multiple-testing correction. PSR(0) 0.98, MinTRL 10.7 years.
-- **Survivorship:** these are today's large caps, chosen with hindsight. Every return
-  above is biased upward.
-- **Version:** these numbers were produced at commit `5a6f686`, before the fee check
-  existed. The strategy, engine and costs have not changed since, only the certifier.
+- **A real leak can be worth nothing.** T5 does read the future, since it adjusts old prices
+  using later closes. It changes no result here, because every signal in the grid ignores a
+  uniform price scale. Finding a bug and knowing what it cost are separate jobs.
+- **Verdict: no evidence of edge after costs.** I tried 15 variants, so the best one looks
+  good partly by luck. The Deflated Sharpe Ratio corrects for that and gives 0.65, against
+  the 0.95 I had set in advance. It stays below 0.95 under every sensitivity in the report.
+  The ranking of the variants did hold up out of sample (Probability of Backtest Overfitting
+  0.05); the winner is simply not strong enough.
+- **Survivorship:** these are today's large caps, chosen with hindsight. Every return above
+  is biased upward.
 
 ## How the certifier is itself tested
 
