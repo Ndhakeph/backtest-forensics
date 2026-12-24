@@ -1,4 +1,4 @@
-"""The catalogue: 41 rows, every expected probe is one the certifier emits."""
+"""The catalogue: 55 rows, every expected probe is one the certifier emits."""
 
 from __future__ import annotations
 
@@ -15,12 +15,13 @@ from btforensics.mutants.catalogue import CATALOGUE, CapturedFrame, vendor_adjus
 
 KNOWN = frozenset(PROBES) | frozenset(INVARIANTS)
 CONTROLS = {"E1", "B1", "C0a", "C0b", "C1", "C2", "C3", "C4", "C5", "C6", "C7"}
-REVIEWER_IDS = ("R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9")
+CONTROLS |= {"C8", "C9", "C10", "C11"}
+REVIEWER_IDS = tuple(f"R{i}" for i in range(1, 19))
 
 
 def test_catalogue_ids_unique_and_probe_names_known() -> None:
     ids = [m.id for m in CATALOGUE]
-    assert len(ids) == len(set(ids)) == 41
+    assert len(ids) == len(set(ids)) == 55
     for m in CATALOGUE:
         assert m.expected_probes <= KNOWN, (m.id, m.expected_probes - KNOWN)
         assert m.why and m.title
@@ -30,26 +31,28 @@ def test_catalogue_ids_unique_and_probe_names_known() -> None:
             assert not m.expected_probes, m.id
 
 
-def test_twenty_seven_planted_three_survivors_eleven_controls() -> None:
+def test_planted_survivor_and_control_counts() -> None:
     planted = [m.id for m in CATALOGUE if m.expected == "FAIL"]
-    assert len(planted) == 27
+    assert len(planted) == 36
     assert [m.id for m in CATALOGUE if m.reviewer_found] == list(REVIEWER_IDS)
-    assert [m.id for m in CATALOGUE if m.cls == "blind-spot"] == ["T7", "K1", "T8"]
+    assert [m.id for m in CATALOGUE if m.cls == "blind-spot"] == ["T7", "K1", "T9", "T8"]
     assert {m.id for m in CATALOGUE if m.cls in ("equivalent", "boundary", "control")} == CONTROLS
 
 
 def test_reviewer_rows_and_new_controls_are_appended_and_labelled() -> None:
-    assert [m.id for m in CATALOGUE[-14:]] == [
+    assert [m.id for m in CATALOGUE[-28:]] == [
         *("R1", "R2", "R3", "R4", "R5", "C4", "C5"),
-        *("R6", "R7", "R8", "R9", "C6", "C7", "T8"),
+        *("R6", "R7", "R8", "R9", "C6", "C7"),
+        *(f"R{i}" for i in range(10, 19)),
+        *("C8", "C9", "C10", "C11", "T9", "T8"),
     ]
     by_id = {m.id: m for m in CATALOGUE}
     want = {
-        "R1": frozenset({"F-samebar"}),
-        "R2": frozenset({"F-samebar"}),
+        "R1": frozenset({"F-samebar", "F-sweep"}),
+        "R2": frozenset({"F-samebar", "F-sweep"}),
         "R3": frozenset({"D-declared"}),
         "R4": frozenset({"L-equity"}),
-        "R5": frozenset({"F-samebar"}),
+        "R5": frozenset({"F-samebar", "F-sweep"}),
         "R6": frozenset({"D-declared"}),
         "R7": frozenset({"L7-income"}),
         "R8": frozenset({"L6-adverse"}),
@@ -74,12 +77,12 @@ def test_reviewer_rows_and_new_controls_are_appended_and_labelled() -> None:
 
 def test_amended_expectations() -> None:
     by_id = {m.id: m for m in CATALOGUE}
-    leak = frozenset({"F-future", "F-truncate", "F-samebar"})
+    leak = frozenset({"F-future", "F-truncate", "F-samebar", "F-sweep"})
     for i in ("T1", "T2", "T3"):
         assert by_id[i].expected_probes == leak
     for i in ("T4", "X4", "X5"):
-        assert by_id[i].expected_probes == {"F-samebar"}
-    assert by_id["T5"].expected_probes == {"F-actions", "F-truncate"}
+        assert by_id[i].expected_probes == {"F-samebar", "F-sweep"}
+    assert by_id["T5"].expected_probes == {"F-actions", "F-truncate", "F-sweep"}
 
 
 def test_captured_frame_ignores_the_frame_it_is_given() -> None:
@@ -176,6 +179,6 @@ def test_t5_probe_set_follows_the_price_level_not_the_defect() -> None:
     assert _split_from(SPLIT_START) == fixture_split()
     low = certify(t5.backtest(), _split_from(SPLIT_START), r=32, seed=0)
     high = certify(t5.backtest(), _split_from(600.0), r=32, seed=0)
-    assert low.failing() == t5.expected_probes == {"F-actions", "F-truncate"}
+    assert low.failing() == t5.expected_probes == {"F-actions", "F-truncate", "F-sweep"}
     assert high.failing() == {"F-future"}
     assert "price level" in t5.why and "Rs 50 filter" in t5.why

@@ -220,7 +220,7 @@ def test_run_on_synthetic_manifest_produces_three_files(tmp_path: Path) -> None:
         tmp_path / "data", fixture_split(), extra_aaa_day=True, with_index=True
     )
     out_dir = tmp_path / "out"
-    payload = casestudy.run(manifest, out_dir, r=4, seed=0, rf=0.065, commit="deadbeef")
+    payload = casestudy.run(manifest, out_dir, r=4, seed=0, rf=0.065, commit="deadbeef", sweep=8)
 
     results_path = out_dir / "results.json"
     report_path = out_dir / "report.md"
@@ -308,6 +308,8 @@ def test_cli_casestudy_happy_path_and_none_cell_exits_one(
             "4",
             "--seed",
             "0",
+            "--sweep",
+            "8",
             "--commit",
             "1234abc",
         ]
@@ -331,7 +333,19 @@ def test_cli_casestudy_happy_path_and_none_cell_exits_one(
     monkeypatch.setattr(casestudy, "run_factorial", _with_one_none)
     out_bad = tmp_path / "bad"
     code_bad = main(
-        ["casestudy", "--manifest", str(manifest), "--out", str(out_bad), "--r", "4", "--seed", "0"]
+        [
+            "casestudy",
+            "--manifest",
+            str(manifest),
+            "--out",
+            str(out_bad),
+            "--r",
+            "4",
+            "--seed",
+            "0",
+            "--sweep",
+            "8",
+        ]
     )
     assert code_bad == 1
     bad_json = json.loads((out_bad / "results.json").read_text())

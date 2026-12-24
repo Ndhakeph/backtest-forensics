@@ -20,7 +20,8 @@ def test_deterministic_defects_fail(name: str) -> None:
     assert stress.score(("broken", name, 4, 0))[2] == "FAIL"
 
 
-def test_report_counts_what_it_was_given() -> None:
+def test_report_counts_what_it_was_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(stress.KNOWN_MISSES, "leaks on 1 bar in 60", "a power limit")
     rows = [
         ("honest", "a", "PASS", "-"),
         ("honest", "b", "FAIL", "L1-cash"),

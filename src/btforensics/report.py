@@ -466,8 +466,10 @@ def render_markdown(
     lines.extend(
         [
             "",
-            "What a PASS can miss: the chance that one probe's draws all skip a leak that shows "
-            "on only some bars. Raise --r to shrink it.",
+            _sweep_note(certificate, len(market)),
+            "",
+            "What a sampled probe can miss on its own: the chance that all its draws skip a leak "
+            "that shows on only some bars. Raise --r to shrink it.",
             "",
             "| leak shows on | " + f"r = {certificate.r} | r = {4 * certificate.r} |",
             "|---|---|---|",
@@ -572,6 +574,22 @@ def render_markdown(
     return "\n".join(lines) + "\n"
 
 
+def _sweep_note(certificate: Certificate, n: int) -> str:
+    """What F-sweep covered, in the words a reader needs to weigh a PASS."""
+    done = next((x.samples for x in certificate.results if x.probe == "F-sweep"), 0)
+    if done == 0:
+        return "F-sweep did not run, so a leak on few bars can slip between the random draws."
+    if done < n:
+        return (
+            f"F-sweep tested {done} of {n} bars. A leak on the other bars is seen only if a "
+            "random draw lands on it."
+        )
+    return (
+        f"F-sweep tested all {n} bars, each with later data turned against what really "
+        "happened. A leak on a single bar is caught if either future changes what it decided."
+    )
+
+
 def certify_target(
     target: str,
     market_spec: str,
@@ -581,6 +599,7 @@ def certify_target(
     commit: str | None = None,
     report_date: str | None = None,
     costs: str | None = None,
+    sweep: int | None = None,
 ) -> ReportBundle:
     """Resolve target and market, run the certifier, and build the report bundle.
 
@@ -588,6 +607,8 @@ def certify_target(
     """
     if r < 1:
         raise CertifyInputError(f"--r must be at least 1, got {r}")
+    if sweep is not None and sweep < 0:
+        raise CertifyInputError(f"--sweep must be 0 or more, got {sweep}")
     backtest = load_target(target)
     resolved = load_market(market_spec)
     if costs is not None and costs not in COST_SCHEDULES:
@@ -604,7 +625,7 @@ def certify_target(
         ) from exc
     try:
         certificate, baseline = certify_run(
-            backtest, resolved.market, r=r, seed=seed, costs=schedule
+            backtest, resolved.market, r=r, seed=seed, costs=schedule, sweep=sweep
         )
     except NotRepeatable as exc:
         raise CertifyInputError(f"target {target!r}: {_one_line(exc)}") from exc

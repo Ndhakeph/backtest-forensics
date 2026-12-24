@@ -27,6 +27,7 @@ TradeSide = Literal["buy", "sell"]
 
 _ZERO = Decimal("0.00")
 _PAISA = Decimal("0.01")
+_NOISE = Decimal("0.0001")
 _RUPEE = Decimal("1")
 _HUNDRED = Decimal("100")
 _TEN_THOUSAND = Decimal("10000")
@@ -55,10 +56,15 @@ def _round_charge(value: Decimal, mode: RoundingMode) -> Decimal:
 
 
 def _to_notional_decimal(notional: float) -> Decimal:
-    """Validate and convert a float notional to an exact Decimal without binary float noise."""
+    """Validate a float notional and round off the noise of its float multiplication.
+
+    ``qty * price`` can land a hair off the true amount (3,125 x Rs 18.40 comes out as
+    57499.99999999999), and a rounding rule that jumps at that amount turns the hair into a
+    rupee. A hundredth of a paisa is far below any price step and far above the noise.
+    """
     if not math.isfinite(notional) or notional < 0.0:
         raise ValueError(f"notional must be finite and non-negative, got {notional!r}")
-    return _ZERO if notional == 0.0 else Decimal(str(notional))
+    return _ZERO if notional == 0.0 else Decimal(str(notional)).quantize(_NOISE)
 
 
 def _validate_side(side: TradeSide) -> None:

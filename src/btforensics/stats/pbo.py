@@ -33,6 +33,16 @@ class PBOResult:
     omegas: NDArray[np.float64]
     n_combinations: int
 
+    @property
+    def pbo_ties_split(self) -> float:
+        """PBO with a winner ranked exactly at the out-of-sample median counted as half.
+
+        ``pbo`` counts such a winner as overfit, the published convention. With N
+        strategies of pure noise that gives (N + 1) / (2N) for odd N, not 1/2 (0.533 at
+        N = 15), and 1.0 when every strategy ties, so it errs against the backtest.
+        """
+        return float(np.mean(self.lambdas < 0.0) + 0.5 * np.mean(self.lambdas == 0.0))
+
 
 def _average_ranks(values: NDArray[np.float64]) -> NDArray[np.float64]:
     """Compute 1-based ascending ranks (1 = smallest, N = largest) with average ties."""

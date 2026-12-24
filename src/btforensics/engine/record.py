@@ -16,6 +16,10 @@ from btforensics.costs import FeeLine
 from btforensics.data import Instant, Market
 
 FillRule = Literal["open", "close", "stop", "target"]
+METRIC_CONVENTIONS = {
+    "sharpe:compounded": "annualised compounded return over annualised compounded volatility",
+    "cagr:calendar": "years counted as calendar days from first to last bar over 365.25",
+}
 METRIC_KEYS = ("total_return", "cagr", "sharpe", "max_drawdown", "ann_factor")
 
 
@@ -89,6 +93,10 @@ class RunRecord:
     ``dividends`` holds ``(bar, symbol, cash credited)`` and ``interest`` holds
     ``(bar, cash credited)`` by the cash yield; both list non-zero credits only. With them
     the cash identity is checkable from the record alone.
+
+    ``conventions`` names the metric definitions the backtest uses where it differs from the
+    default, from ``METRIC_CONVENTIONS``. A declared definition replaces the default one, so
+    the reported number must match it.
     """
 
     decisions: tuple[Decision, ...]
@@ -100,6 +108,7 @@ class RunRecord:
     slippage_bps: float
     dividends: tuple[tuple[int, str, float], ...]
     interest: tuple[tuple[int, float], ...]
+    conventions: tuple[str, ...] = ()
 
 
 Backtest = Callable[[Market], RunRecord]

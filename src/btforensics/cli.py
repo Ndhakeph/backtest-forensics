@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -38,6 +39,12 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     mutants.add_argument("--seed", type=int, default=0)
+    mutants.add_argument(
+        "--jobs",
+        type=int,
+        default=os.cpu_count() or 1,
+        help="processes to use (default: one per core); the results do not depend on it",
+    )
     mutants.add_argument("--only", help="comma-separated ids, e.g. T4,X4")
     mutants.add_argument("--json", type=Path, help="also write rows and summary as JSON")
 
@@ -51,6 +58,13 @@ def _parser() -> argparse.ArgumentParser:
     cert.add_argument("--out", type=Path, required=True, help="output directory for report files")
     cert.add_argument("--r", type=int, default=32, help="samples per probe (default 32)")
     cert.add_argument("--seed", type=int, default=0, help="PRNG seed (default 0)")
+    cert.add_argument(
+        "--sweep",
+        type=int,
+        default=None,
+        metavar="BARS",
+        help="bars the every-bar scan tests, about two runs each (default all; 0 turns it off)",
+    )
     cert.add_argument(
         "--fail-on",
         choices=("critical", "major", "minor"),
@@ -79,6 +93,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     cs.add_argument("--r", type=int, default=32, help="samples per certifier probe (default 32)")
     cs.add_argument("--seed", type=int, default=0, help="random seed (default 0)")
+    cs.add_argument(
+        "--sweep",
+        type=int,
+        default=256,
+        metavar="BARS",
+        help="bars the every-bar scan tests per certificate (default 256; 0 turns it off)",
+    )
     cs.add_argument("--commit", type=str, default=None, help="git commit hash to record")
     return parser
 
@@ -144,6 +165,7 @@ def _run_certify(args: argparse.Namespace) -> int:
             seed=args.seed,
             commit=args.commit,
             costs=args.costs,
+            sweep=args.sweep,
         )
     except CertifyInputError as exc:
         msg = " ".join(str(exc).split())
@@ -168,7 +190,9 @@ def _run_mutants(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
             f"--r must be at least {R_MIN}, got {args.r}: exact-set matching needs at least "
             f"{R_MIN} samples per probe for low-power probes to fire"
         )
-    rows = run_catalogue(r=args.r, seed=args.seed, only=only)
+    if args.jobs < 1:
+        parser.error(f"--jobs must be at least 1, got {args.jobs}")
+    rows = run_catalogue(r=args.r, seed=args.seed, only=only, jobs=args.jobs)
     s = summary(rows)
     print(render(rows, s), end="")
     if args.json is not None:
@@ -179,6 +203,8 @@ def _run_mutants(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
 def _run_casestudy(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.r < 1:
         parser.error(f"--r must be at least 1, got {args.r}")
+    if args.sweep < 0:
+        parser.error(f"--sweep must be 0 or more, got {args.sweep}")
     manifest: Path = args.manifest
     if not manifest.is_file():
         print(f"btf casestudy: manifest not found: {manifest}", file=sys.stderr)
@@ -192,6 +218,7 @@ def _run_casestudy(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
             r=args.r,
             seed=args.seed,
             commit=args.commit,
+            sweep=args.sweep,
         )
     except (DataError, FileNotFoundError) as exc:
         msg = " ".join(str(exc).splitlines())

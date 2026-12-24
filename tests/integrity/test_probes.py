@@ -25,6 +25,7 @@ from btforensics.engine import (
 from btforensics.engine.fixtures import fixture_gbm, fixture_rate, fixture_split
 from btforensics.integrity.probes import (
     MODES,
+    PROBES,
     ProbeResult,
     _samebar,
     canonical,
@@ -192,7 +193,7 @@ def test_probes_are_not_applicable_without_aux_or_actions() -> None:
     res = _by_name(run_probes(CLEAN, market, CLEAN(market), r=2, seed=0))
     assert res["F-aux"].verdict == "N/A"
     assert res["F-actions"].verdict == "N/A"
-    assert set(res) == {"F-future", "F-truncate", "F-samebar", "F-aux", "F-actions"}
+    assert set(res) == set(PROBES)
 
 
 def test_probes_are_no_evidence_without_fills() -> None:
