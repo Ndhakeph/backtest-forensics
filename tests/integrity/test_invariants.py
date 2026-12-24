@@ -309,20 +309,21 @@ def test_a_late_stamp_on_the_same_bar_fails_d_declared() -> None:
 
 
 def test_an_order_relabelled_as_a_stop_fails_d_declared() -> None:
-    """A stop or target is a full exit: a sell after which the book holds none of the symbol.
+    """Only a stop or target that closes the whole position needs no decision behind it.
 
     Relabelling ordinary open fills as stops (with the stop's inputs) would otherwise use
-    the intrabar exemption to read high and low; buys and partial sells cannot be exits.
+    the intrabar exemption to read high and low with nothing declared.
     """
     market = fixture_gbm()
     rec = _run(market)
     stop_inputs = tuple(sorted(FILL_RULES["stop"][1]))
     relabelled = dataclasses.replace(
         rec,
+        decisions=(),
         fills=tuple(dataclasses.replace(f, rule="stop", inputs=stop_inputs) for f in rec.fills),
     )
     res = _by_name(check_invariants(relabelled, market))["D-declared"]
-    assert res.verdict == "FAIL" and "exit" in res.detail, res.detail
+    assert res.verdict == "FAIL" and "no decision" in res.detail, res.detail
     assert res.detected >= sum(1 for f in rec.fills if f.side == 1)
 
 

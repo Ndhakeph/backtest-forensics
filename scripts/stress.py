@@ -66,12 +66,14 @@ CONFIGS = {
     "reference": ExecutionConfig(),
     "stops": ExecutionConfig(stop_pct=0.05, target_pct=0.10),
     "next close": ExecutionConfig(fill_timing="next_close"),
+    "next close with stops": ExecutionConfig(
+        fill_timing="next_close", stop_pct=0.03, target_pct=0.06
+    ),
+    "trailing stop": ExecutionConfig(stop_pct=0.03, stop_trail="prior_high"),
     "no slippage": ExecutionConfig(slippage_bps=0.0),
     "other metric conventions": ExecutionConfig(sharpe_ddof=1, dd_peak="initial_cash"),
 }
-KNOWN_MISSES = {
-    "leaks on 1 bar in 60": "a power limit: about 5 of 300 bars leak, and 32 draws can miss them",
-}
+KNOWN_MISSES: dict[str, str] = {}  # name: why a miss is expected. Empty since F-sweep.
 
 
 # ------------------------------------------------------------ an engine with other conventions
@@ -206,9 +208,10 @@ class ForeignEngine:
 
 @dataclass(frozen=True)
 class PeekOneBarIn:
-    """Reads tomorrow's close, but only on one bar in ``every``."""
+    """Reads the close ``ahead`` bars on, but only on one bar in ``every``."""
 
     every: int
+    ahead: int = 1
     name: str = "peek"
 
     def prepare(self, adj_close: Mapping[str, tuple[float, ...]], cfg: ExecutionConfig) -> object:
@@ -216,7 +219,9 @@ class PeekOneBarIn:
 
     def decide(self, state: object, t: int, symbols: tuple[str, ...]) -> dict[str, float]:
         assert isinstance(state, dict)
-        u = t + 1 if t % self.every == 0 and t + 1 < len(state[symbols[0]]) else t
+        u = t + self.ahead
+        if t % self.every or u >= len(state[symbols[0]]):
+            u = t
         up = [s for s in symbols if t > 0 and state[s][u] > state[s][t - 1]]
         return {s: (1 / len(up) if s in up else 0.0) for s in symbols}
 
@@ -348,6 +353,8 @@ def broken() -> dict[str, tuple[str, Backtest]]:
         "leaks on 1 bar in 5": ("gbm", make_backtest(PeekOneBarIn(5))),
         "leaks on 1 bar in 20": ("gbm", make_backtest(PeekOneBarIn(20))),
         "leaks on 1 bar in 60": ("gbm", make_backtest(PeekOneBarIn(60))),
+        "leaks on 1 bar in 250": ("gbm", make_backtest(PeekOneBarIn(250))),
+        "leaks 10 bars ahead on 1 bar in 60": ("gbm", make_backtest(PeekOneBarIn(60, 10))),
         "buys what ends higher": ("gbm", make_backtest(BelowFinalPrice())),
         "knows when the sample ends": ("gbm", make_backtest(KnowsTheEnd())),
         "stop vetoed by the close": (
@@ -379,10 +386,10 @@ def broken() -> dict[str, tuple[str, Backtest]]:
     }
 
 
-def score(job: tuple[str, str, int, int]) -> tuple[str, str, str, str]:
+def score(job: tuple[str, str, int, int], sweep: int | None = None) -> tuple[str, str, str, str]:
     group, name, r, seed = job
     fixture, backtest = (honest() if group == "honest" else broken())[name]
-    cert = certify(backtest, FIXTURES[fixture](), r=r, seed=seed)
+    cert = certify(backtest, FIXTURES[fixture](), r=r, seed=seed, sweep=sweep)
     return group, name, cert.verdict, ", ".join(sorted(cert.failing())) or "-"
 
 

@@ -22,12 +22,12 @@ What got through, and what changed:
 | H18, dividends credited twice over | Cash was checked against the record's own dividend list, never against the market's | L7-income recomputes them; catalogue row R7 |
 | H16, claims 5 bps of slippage and pays none | L6-adverse only looked for favourable fills | L6-adverse requires the declared slippage; row R8 |
 | H19, no fees at all | Fee levels were never compared with anything | L2-fees compares them with a schedule, but only when you pass `--costs`; row R9. The script passes none, so H19 still reads PASS |
-| H13, leaks on month starts only | 32 draws happened to miss the few leaking bars | Caught by 1 draw of 32 at seed 0. That is luck, not a fix: raise `--r` for rare leaks |
+| H13, leaks on month starts only | 32 draws happened to miss the few leaking bars | F-sweep tests every bar and finds all 13 that leak (since the second round of fixes, 24 Dec) |
 
 One more thing the set shows: every timing leak it caught was also caught by F-future, the
 common check. It holds no case that only the fill-time rule can see.
 
-The set is spent. A new detection figure needs a new blind set.
+The set is spent. The next detection figure comes from the [second blind test](../blind-test-2/README.md).
 
 To rerun it: `uv run python reports/blind-test/heldout.py 1`. To check the file is the one
 that was hashed: `cd reports/blind-test && sha256sum -c heldout.sha256`.

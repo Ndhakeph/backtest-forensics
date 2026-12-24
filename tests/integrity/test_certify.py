@@ -44,30 +44,42 @@ STOPS = (("stop_pct", 0.03), ("target_pct", 0.06))
 
 # id, config fields, fixture, initial cash, expected failing probes
 CASES: tuple[tuple[str, tuple[tuple[str, object], ...], str, float, frozenset[str]], ...] = (
-    ("T1", (("signal_shift", -1),), "gbm", 1e6, frozenset({"F-future", "F-truncate", "F-samebar"})),
+    (
+        "T1",
+        (("signal_shift", -1),),
+        "gbm",
+        1e6,
+        frozenset({"F-sweep", "F-future", "F-truncate", "F-samebar"}),
+    ),
     (
         "T2",
         (("window", "centred"),),
         "gbm",
         1e6,
-        frozenset({"F-future", "F-truncate", "F-samebar"}),
+        frozenset({"F-sweep", "F-future", "F-truncate", "F-samebar"}),
     ),
     (
         "T3",
         (("zscore", "full_sample"),),
         "gbm",
         1e6,
-        frozenset({"F-future", "F-truncate", "F-samebar"}),
+        frozenset({"F-sweep", "F-future", "F-truncate", "F-samebar"}),
     ),
-    ("T4", (("fill_timing", "same_open"),), "gbm", 1e6, frozenset({"F-samebar"})),
-    ("X4", (("fill_timing", "same_close"),), "gbm", 1e6, frozenset({"F-samebar"})),
-    ("X2", (("fill_price", "bar_best"),), "gbm", 1e6, frozenset({"F-samebar", "L6-adverse"})),
+    ("T4", (("fill_timing", "same_open"),), "gbm", 1e6, frozenset({"F-sweep", "F-samebar"})),
+    ("X4", (("fill_timing", "same_close"),), "gbm", 1e6, frozenset({"F-sweep", "F-samebar"})),
+    (
+        "X2",
+        (("fill_price", "bar_best"),),
+        "gbm",
+        1e6,
+        frozenset({"F-sweep", "F-samebar", "L6-adverse"}),
+    ),
     (
         "T5",
         (("adjustment", "full_sample_back"),),
         "split",
         1e6,
-        frozenset({"F-actions", "F-truncate"}),
+        frozenset({"F-sweep", "F-actions", "F-truncate"}),
     ),
     (
         "T6",
@@ -89,7 +101,7 @@ CASES: tuple[tuple[str, tuple[tuple[str, object], ...], str, float, frozenset[st
     ("L5", (("position_from_ordered_qty", True),), "gbm", 1e6, frozenset({"L5-position"})),
     ("X1", (*STOPS, ("stop_fill", "at_stop")), "stops", 1e6, frozenset({"L4-range"})),
     ("X3", (("fill_series", "adjusted"),), "split", 1e6, frozenset({"L4-range"})),
-    ("X5", (("cap_volume", "same_bar"),), "gbm", 5e9, frozenset({"F-samebar"})),
+    ("X5", (("cap_volume", "same_bar"),), "gbm", 5e9, frozenset({"F-sweep", "F-samebar"})),
     ("M1", (("ann_factor", 365.0),), "gbm", 1e6, frozenset({"M-recompute"})),
     ("M2", (("sharpe_on_excess", False),), "rate", 1e6, frozenset({"M-recompute"})),
 )
@@ -101,7 +113,8 @@ def cert(
 ) -> Certificate:
     cfg = ExecutionConfig(**dict(fields))  # type: ignore[arg-type]
     backtest = make_backtest(ZMeanReversion(), cfg, initial_cash=cash)
-    return certify(backtest, FIXTURES[fixture](), r=r, seed=seed)
+    # 40 of 300 bars keep this table fast; the catalogue runs every bar.
+    return certify(backtest, FIXTURES[fixture](), r=r, seed=seed, sweep=40)
 
 
 def _show(c: Certificate) -> str:
@@ -152,12 +165,12 @@ def _probe(c: Certificate, name: str) -> str:
 
 def test_shifted_signal_fails_future_truncate_and_samebar() -> None:
     c = cert((("signal_shift", -1),), "gbm", 1e6, R_TABLE)
-    assert c.failing() == {"F-future", "F-truncate", "F-samebar"}
+    assert c.failing() == {"F-sweep", "F-future", "F-truncate", "F-samebar"}
 
 
 def test_same_open_fill_fails_samebar_only() -> None:
     c = cert((("fill_timing", "same_open"),), "gbm", 1e6, R_TABLE)
-    assert c.failing() == {"F-samebar"}
+    assert c.failing() == {"F-sweep", "F-samebar"}
     assert _probe(c, "F-future") == "PASS" and _probe(c, "F-truncate") == "PASS"
 
 
@@ -188,7 +201,7 @@ def test_time_indexed_comparison_would_catch_same_open() -> None:
 
 def test_same_close_fill_fails_samebar_only() -> None:
     c = cert((("fill_timing", "same_close"),), "gbm", 1e6, R_TABLE)
-    assert c.failing() == {"F-samebar"}
+    assert c.failing() == {"F-sweep", "F-samebar"}
     assert _probe(c, "F-future") == "PASS" and _probe(c, "F-truncate") == "PASS"
 
 
@@ -215,7 +228,7 @@ class Lagged:
 def test_a_causal_same_open_engine_passes() -> None:
     """Truncation cannot emit a bar it does not have; that absence is not a leak."""
     backtest = make_backtest(Lagged(), ExecutionConfig(fill_timing="same_open"))
-    c = certify(backtest, fixture_gbm(), r=R_TABLE, seed=0)
+    c = certify(backtest, fixture_gbm(), r=R_TABLE, seed=0, sweep=40)
     assert c.verdict == "PASS", _show(c)
 
 
@@ -254,7 +267,7 @@ def test_relabelled_fills_still_fail_the_fill_time_rule(
     """The certifier's own rule table, not the record, says what a fill may read and when."""
     cfg = ExecutionConfig(**dict([config]))  # type: ignore[arg-type]
     backtest = _relabel(make_backtest(ZMeanReversion(), cfg, initial_cash=cash), inputs, next_bar)
-    c = certify(backtest, fixture_gbm(), r=R_TABLE, seed=0)
+    c = certify(backtest, fixture_gbm(), r=R_TABLE, seed=0, sweep=40)
     assert c.verdict == "FAIL", _show(c)
     assert {"D-declared", "F-samebar"} <= c.failing(), _show(c)
 
@@ -275,7 +288,7 @@ def raises_on_nan(market: Market) -> RunRecord:
 
 
 def test_exception_under_corruption_is_no_evidence() -> None:
-    c = certify(raises_on_nan, fixture_gbm(), r=32, seed=0)
+    c = certify(raises_on_nan, fixture_gbm(), r=32, seed=0, sweep=40)
     future = {p.probe: p for p in c.results}["F-future"]
     assert future.errors > 0
     assert "ValueError" in future.detail
@@ -292,7 +305,7 @@ def test_a_backtest_that_rejects_every_perturbation_is_no_evidence() -> None:
             raise RuntimeError("perturbed input")
         return CLEAN(market)
 
-    c = certify(picky, base, r=4, seed=0)
+    c = certify(picky, base, r=4, seed=0, sweep=40)
     assert c.verdict == "NO-EVIDENCE", _show(c)
     probes = {p.probe: p for p in c.results}
     for name in ("F-future", "F-truncate", "F-samebar", "F-aux", "F-actions"):
@@ -302,17 +315,17 @@ def test_a_backtest_that_rejects_every_perturbation_is_no_evidence() -> None:
 
 def test_certificate_is_deterministic_per_seed() -> None:
     backtest: Backtest = CLEAN
-    a = certify(backtest, fixture_gbm(), r=4, seed=3)
-    b = certify(backtest, fixture_gbm(), r=4, seed=3)
+    a = certify(backtest, fixture_gbm(), r=4, seed=3, sweep=40)
+    b = certify(backtest, fixture_gbm(), r=4, seed=3, sweep=40)
     assert a == b
     assert a.seed == 3 and a.r == 4
 
 
 def test_reviewer_defects_and_metric_convention_controls() -> None:
     r1 = cert((("fill_timing", "next_close"), ("cap_volume", "same_bar")), "gbm", 5e9, 32)
-    assert r1.verdict == "FAIL" and r1.failing() == {"F-samebar"}, _show(r1)
+    assert r1.verdict == "FAIL" and r1.failing() == {"F-sweep", "F-samebar"}, _show(r1)
     r2 = cert((*STOPS, ("stop_trigger", "close_confirmed")), "stops", 1e6, 32)
-    assert r2.verdict == "FAIL" and r2.failing() == {"F-samebar"}, _show(r2)
+    assert r2.verdict == "FAIL" and r2.failing() == {"F-sweep", "F-samebar"}, _show(r2)
     r4 = cert((("mark_at", "high"),), "gbm", 1e6, R_TABLE)
     assert r4.verdict == "FAIL" and r4.failing() == {"L-equity"}, _show(r4)
     c4 = cert((("sharpe_ddof", 1),), "gbm", 1e6, R_TABLE)

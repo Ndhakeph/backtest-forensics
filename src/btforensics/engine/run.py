@@ -102,6 +102,7 @@ class _Engine:
         self.cash = initial_cash
         self.held: dict[str, int] = {}
         self.entry: dict[str, tuple[int, float]] = {}  # symbol -> (entry bar, entry price)
+        self.peak: dict[str, float] = {}  # symbol -> highest price since entry, for a trailing stop
         self.prev_equity = initial_cash
         self.decisions: list[Decision] = []
         self.fills: list[Fill] = []
@@ -173,6 +174,7 @@ class _Engine:
                     self.held[s] = scaled
                     bar, price = self.entry[s]
                     self.entry[s] = (bar, price / ratio)
+                    self.peak[s] = self.peak.get(s, price) / ratio
                 else:
                     self.held.pop(s, None)
                     self.entry.pop(s, None)
@@ -311,6 +313,7 @@ class _Engine:
             self.held[s] = after
             if before <= 0:
                 self.entry[s] = (t, price)
+                self.peak[s] = price
         else:
             self.held.pop(s, None)
             self.entry.pop(s, None)
@@ -335,9 +338,14 @@ class _Engine:
             if held <= 0 or self.entry[s][0] >= t:
                 continue
             entry = self.entry[s][1]
-            stop = entry * (1 - stop_pct) if stop_pct is not None else None
-            target = entry * (1 + target_pct) if target_pct is not None else None
             bars = self.bars[s]
+            stop_from = entry
+            if self.cfg.stop_trail != "off":
+                stop_from = max(entry, self.peak.get(s, entry))
+                if self.cfg.stop_trail == "same_bar_high" and not at_open:
+                    stop_from = max(stop_from, bars.high[t])
+            stop = stop_from * (1 - stop_pct) if stop_pct is not None else None
+            target = entry * (1 + target_pct) if target_pct is not None else None
             hit = (
                 self._gap_exit(bars.open[t], stop, target)
                 if at_open
@@ -369,15 +377,14 @@ class _Engine:
             assert stop is not None
             stop_hit = cl < stop
         target_hit = target is not None and h >= target
+        best = h if target is None or self.cfg.target_fill == "at_high" else target
         if stop_hit and target_hit and self.cfg.intrabar == "target_first":
-            assert target is not None
-            return ("target", target)  # optimistic resolution of an ambiguous bar
+            return ("target", best)  # optimistic resolution of an ambiguous bar
         if stop_hit:
             assert stop is not None
             return ("stop", stop)  # pessimistic: the stop wins when both are touched
         if target_hit:
-            assert target is not None
-            return ("target", target)
+            return ("target", best)
         return None
 
     # ------------------------------------------------------------ cash yield and ledger
@@ -385,10 +392,11 @@ class _Engine:
     def _cash_yield(self, t: int) -> None:
         if self.rf is None or not self.cfg.cash_yield:
             return
-        credit = self.cash * self.rf[t] / TRADING_DAYS
-        if credit != 0:
-            self.cash += credit
-            self.interest.append((t, credit))
+        for _ in self.symbols if self.cfg.yield_per_symbol else (None,):
+            credit = self.cash * self.rf[t] / TRADING_DAYS
+            if credit != 0:
+                self.cash += credit
+                self.interest.append((t, credit))
 
     def _mark(self, t: int) -> None:
         equity = self.cash
@@ -397,6 +405,8 @@ class _Engine:
                 bars = self.bars[s]
                 mark = bars.high[t] if self.cfg.mark_at == "high" else bars.close[t]
                 equity += self.held[s] * mark
+                if self.cfg.stop_trail != "off":
+                    self.peak[s] = max(self.peak[s], bars.high[t])
         positions = tuple(sorted(self.held.items()))
         self.ledger.append(LedgerRow(t, self.cash, positions, equity))
         self.prev_equity = equity

@@ -6,21 +6,27 @@ market's raw bars), then compares. Tolerance: |a - b| <= 1e-6 + 1e-9 * max(|a|, 
 - L1-cash: cash at every row equals initial cash plus fills, dividends and interest.
 - L2-fees: itemised fee lines sum to the fee charged and, when a cost schedule is given, no
   fill pays less than that schedule.
-- L3-solvency: cash never goes below zero unless the record allows leverage.
-- L4-range: every fill price lies inside its raw bar, widened by the slippage, and an open
-  or close fill is referenced to that bar's own open or close.
+- L3-solvency: cash never goes below zero, at the close or after the fills of any instant
+  inside the day, unless the record allows leverage.
+- L4-range: every fill price lies inside its raw bar, widened by the slippage; an open or
+  close fill is referenced to that bar's own open or close; a stop never fills at a better
+  price than the bar's open, nor a target at a worse one; and no fill is larger than the
+  bar's whole volume.
 - L5-position: positions equal the cumulative signed fill quantity, splits applied.
 - L6-adverse: every fill pays at least the slippage the record declares.
 - L7-income: dividends credited equal shares held times the declared amount, and interest
   never exceeds cash times the published rate.
-- L-equity: equity at every row equals cash plus positions marked at close[bar].
+- L-equity: the ledger has one row per bar from the first activity to the last bar, and
+  equity at every row equals cash plus positions marked at close[bar].
 - M-recompute: reported metrics match a recomputation from ledger equity with the true
   annualisation factor and the published risk-free rate (accepting ddof 0 or 1 for Sharpe
   and equity[0] or initial_cash as the starting drawdown peak, which are conventions, not
-  defects).
+  defects; a compounded Sharpe or a calendar-day CAGR is accepted when the record declares
+  it).
 - D-declared: every fill declares the execution instant and inputs that the certifier's
-  own ``FILL_RULES`` table gives its rule, and every open or close fill moves the position
-  toward the latest weight decided for that symbol, never past it. Without that link a
+  own ``FILL_RULES`` table gives its rule, and every fill except a stop or target that
+  closes the whole position moves the position toward the latest weight decided for that
+  symbol, never past it. Without that link a
   leaking backtest could report harmless decisions next to the fills it really made.
 
 An invariant with nothing to check is NO-EVIDENCE, except L2-fees and L7-income, which are
@@ -41,7 +47,7 @@ from typing import Literal
 
 from btforensics.costs import CostModel
 from btforensics.data import CLOSE_MIN, Market
-from btforensics.engine.record import METRIC_KEYS, Decision, Fill, RunRecord
+from btforensics.engine.record import METRIC_CONVENTIONS, METRIC_KEYS, Decision, Fill, RunRecord
 from btforensics.integrity.probes import FILL_RULES, ProbeResult, probe_result
 
 INVARIANTS = (
@@ -150,10 +156,34 @@ def _fees(rec: RunRecord, market: Market, costs: CostModel | None) -> ProbeResul
 
 
 def _solvency(rec: RunRecord) -> ProbeResult:
+    """Cash at every close, and after the fills of every instant inside the day.
+
+    Fills at one instant are netted, so a sale at the open may fund a purchase at the same
+    open. Each day is replayed from the previous row's cash plus its own dividends; after
+    its last fills the row's own cash is used, since L1-cash already checks that sum.
+    """
     if rec.leverage_allowed:
         return probe_result("L3-solvency", 0, 0, 0, 0, None, "leverage allowed", True)
-    bad = [row.bar for row in rec.ledger if not row.cash >= -SOLVENCY_EPS]
-    worst = min((row.cash for row in rec.ledger), default=0.0)
+    flows: defaultdict[int, defaultdict[int, float]] = defaultdict(lambda: defaultdict(float))
+    for f in rec.fills:
+        minute = FILL_RULES[f.rule][0] if f.rule in FILL_RULES else f.exec_time[1]
+        flows[f.bar][minute] -= f.side * f.qty * f.price + f.fee_total
+    for bar, _, amount in rec.dividends:
+        flows[bar][-1] += amount
+    bad: list[int] = []
+    worst, before = math.inf, rec.initial_cash
+    for row in sorted(rec.ledger, key=lambda r: r.bar):
+        lowest = row.cash
+        cash = before
+        eps = SOLVENCY_EPS + REL_TOL * abs(before)  # a replayed sum carries rounding
+        for minute in sorted(flows.get(row.bar, ()))[:-1]:
+            cash += flows[row.bar][minute]
+            lowest = min(lowest, cash) if cash < -eps else lowest
+        if not lowest >= -SOLVENCY_EPS:
+            bad.append(row.bar)
+        worst = min(worst, lowest)
+        before = row.cash
+    worst = worst if rec.ledger else 0.0
     return _summary("L3-solvency", len(rec.ledger), bad, f"lowest cash {worst!r}")
 
 
@@ -171,6 +201,17 @@ def _range(rec: RunRecord, market: Market) -> ProbeResult:
                 printed = bars.open[f.bar] if f.rule == "open" else bars.close[f.bar]
                 if not math.isclose(f.ref_price, printed, rel_tol=PRICE_REL):
                     problem = f"referenced to {f.ref_price!r}, the {f.rule} printed {printed!r}"
+            if not problem and f.rule in ("stop", "target"):
+                # The level is set before the bar, so the exit is at the open when the open
+                # is already through it, and otherwise on the far side of the open.
+                opened = bars.open[f.bar]
+                worse = f.side * (f.ref_price - opened)  # than the open, for this side
+                if (worse if f.rule == "target" else -worse) > PRICE_EPS + PRICE_REL * abs(opened):
+                    than = "worse" if f.rule == "target" else "better"
+                    problem = f"fills at {f.ref_price!r}, {than} than the open {opened!r}"
+            # Zero volume usually means the feed has none (an index), so it is not compared.
+            if not problem and 0 < bars.volume[f.bar] < f.qty:
+                problem = f"trades {f.qty} shares, the whole bar traded {bars.volume[f.bar]:.0f}"
         else:
             problem = "is outside the market"
         if problem:
@@ -282,12 +323,17 @@ def _income(rec: RunRecord, market: Market) -> ProbeResult:
             bad.append(key[0])
     rf = published_rf(market)
     ann = true_ann_factor(market.dates)
-    cash = {row.bar: row.cash for row in rec.ledger}
+    credited: defaultdict[int, float] = defaultdict(float)
     for bar, amount in rec.interest:
+        credited[bar] += amount
+    # The day's own interest is taken out first, or a large credit would raise its ceiling.
+    cash = {row.bar: row.cash - credited.get(row.bar, 0.0) for row in rec.ledger}
+    closing = {row.bar: row.cash for row in rec.ledger}
+    for bar, amount in sorted(credited.items()):
         ceiling = 0.0
         if rf is not None and 0 <= bar < len(market):
             days = (market.dates[bar] - market.dates[bar - 1]).days if bar else 1
-            base = max(0.0, cash.get(bar, 0.0), cash.get(bar - 1, rec.initial_cash))
+            base = max(0.0, cash.get(bar, 0.0), closing.get(bar - 1, rec.initial_cash))
             rate = max(0.0, rf[bar], rf[bar - 1] if bar else 0.0)
             ceiling = base * rate * max(1.0 / ann, days / DAY_COUNT)
         if amount > ceiling and not _close(amount, ceiling):
@@ -298,16 +344,41 @@ def _income(rec: RunRecord, market: Market) -> ProbeResult:
                     else f"bar {bar}: interest {amount!r} with no published rate"
                 )
             bad.append(bar)
-    checked = len(keys) + len(rec.interest)
+    checked = len(keys) + len(credited)
     if not checked:
         why = "no dividend fell due and no interest was credited"
         return probe_result("L7-income", 0, 0, 0, 0, None, why, True)
     return _summary("L7-income", checked, bad, detail)
 
 
+def _missing_row(rec: RunRecord, market: Market) -> tuple[int, str] | None:
+    """The first bar at which the ledger is not one row per bar, or None.
+
+    A gap hides whatever happened inside it: drawdowns, fills, and, because metrics count
+    rows, years. A ledger may start late (after a warm-up), but not after the first fill or
+    more than one bar after the first decision, and it must run to the last bar.
+    """
+    bars = sorted(row.bar for row in rec.ledger)
+    if not bars:
+        return None
+    for a, b in pairwise(bars):
+        if b != a + 1:
+            what = "twice" if a == b else "missing"
+            return min(a + 1, b), f"the row for bar {min(a + 1, b)} is {what}"
+    active = min([*(f.bar for f in rec.fills), *(d.bar + 1 for d in rec.decisions)], default=None)
+    if active is not None and bars[0] > active:
+        return active, f"the ledger starts at bar {bars[0]}, activity at bar {active}"
+    if bars[-1] != len(market) - 1:
+        return bars[-1], f"the ledger ends at bar {bars[-1]}, the market at bar {len(market) - 1}"
+    return None
+
+
 def _equity(rec: RunRecord, market: Market) -> ProbeResult:
     detail = ""
     bad: list[int] = []
+    gap = _missing_row(rec, market)
+    if gap is not None:
+        bad, detail = [gap[0]], gap[1]
     for row in sorted(rec.ledger, key=lambda r: r.bar):
         if 0 <= row.bar < len(market) and all(s in market.symbols for s, _ in row.positions):
             holdings = sum(qty * market.bars_of(s).close[row.bar] for s, qty in row.positions)
@@ -320,7 +391,7 @@ def _equity(rec: RunRecord, market: Market) -> ProbeResult:
             if not bad:
                 detail = f"bar {row.bar}: ledger {row.equity!r}, mark gives {expected!r}"
             bad.append(row.bar)
-    return _summary("L-equity", len(rec.ledger), bad, detail)
+    return _summary("L-equity", len(rec.ledger) + (gap is not None), bad, detail)
 
 
 def _targets(
@@ -351,7 +422,6 @@ def _off_target(f: Fill, before: int, low: float, high: float) -> bool:
 def _declared(rec: RunRecord, market: Market) -> ProbeResult:
     detail = ""
     bad: list[int] = []
-    held_at_close = {row.bar: dict(row.positions) for row in rec.ledger}
     opening = _opening_books(rec, market)
     ratio: defaultdict[tuple[int, str], float] = defaultdict(lambda: 1.0)
     for bar, pairs in _splits(market).items():
@@ -373,18 +443,20 @@ def _declared(rec: RunRecord, market: Market) -> ProbeResult:
             problem = (
                 f"declares {f.exec_time} reading {sorted(f.inputs)}; the table allows {allowed}"
             )
-        elif f.rule in ("stop", "target"):
-            # A stop or target is a full exit, so the stop's intrabar exemption cannot be
-            # claimed by a buy or a partial sell relabelled as one.
-            if f.side != -1 or held_at_close.get(f.bar, {}).get(f.symbol, 0) != 0:
-                problem = f"is not a full exit (side {f.side}, position after the bar is not zero)"
+        elif f.bar not in equity:
+            problem = "is on a bar with no ledger row"
+        elif f.rule in ("stop", "target") and before and before + f.side * f.qty == 0:
+            pass  # a full exit at a level needs no decision; what triggers it is the bar
         else:
+            # Any other stop or target opens or trims a position, so like an open or close
+            # fill it needs a decision behind it. Otherwise the intrabar exemption would
+            # cover any trade relabelled as a stop.
             n = bisect_right(stamps.get(f.symbol, []), f.exec_time)
             if n == 0:
                 problem = (
                     f"at {f.exec_time} has no decision for {f.symbol} at or before {f.exec_time}"
                 )
-            elif f.bar in equity and f.symbol in market.symbols and f.bar < len(market):
+            elif f.symbol in market.symbols and 0 <= f.bar < len(market):
                 d = by_symbol[f.symbol][n - 1]
                 prev = market.bars_of(f.symbol).close[f.bar - 1] if f.bar else math.nan
                 low, high = _targets(
@@ -485,6 +557,41 @@ def _excess_returns(rec: RunRecord, market: Market) -> tuple[float, list[float],
     return ann, equity, excess
 
 
+def _compounded_sharpe(equity: Sequence[float], ann: float, rf: float) -> float | None:
+    """Compounded annual return less the rate, over the volatility of compounded returns.
+
+    The definition Backtesting.py reports: g is the geometric mean growth per bar and v the
+    sample variance of returns; the annual return is g**ann - 1 and the annual variance
+    (v + g**2)**ann - g**(2 ann), the variance of a product of ann independent returns.
+    """
+    if len(equity) < 3 or not all(math.isfinite(e) and e > 0 for e in equity):
+        return None
+    r = [b / a - 1.0 for a, b in pairwise(equity)]
+    mean = math.fsum(r) / len(r)
+    var = math.fsum((x - mean) ** 2 for x in r) / (len(r) - 1)
+    g = math.exp(math.fsum(map(math.log1p, r)) / len(r))
+    if math.sqrt(var) <= SD_FLOOR:
+        return None
+    try:
+        return float(g**ann - 1.0 - rf) / math.sqrt((var + g * g) ** ann - g ** (2.0 * ann))
+    except (OverflowError, ValueError, ZeroDivisionError):
+        return None
+
+
+def _declared_metrics(rec: RunRecord, market: Market) -> dict[str, float | None]:
+    """The metrics whose definition the record declares, under that definition."""
+    out: dict[str, float | None] = {}
+    equity = [row.equity for row in rec.ledger]
+    if "sharpe:compounded" in rec.conventions:
+        rates = published_rf(market) or (0.0,)
+        rf = math.fsum(rates) / len(rates)
+        out["sharpe"] = _compounded_sharpe(equity, true_ann_factor(market.dates), rf)
+    if "cagr:calendar" in rec.conventions:
+        days = (market.dates[rec.ledger[-1].bar] - market.dates[rec.ledger[0].bar]).days
+        out["cagr"] = _cagr(equity[-1] / rec.initial_cash, days / 365.25) if days > 0 else None
+    return out
+
+
 def recompute_metrics(rec: RunRecord, market: Market) -> dict[str, float]:
     """The certifier's own metrics from ledger equity, written apart from the engine's code.
 
@@ -514,6 +621,9 @@ def accepted_metrics(rec: RunRecord, market: Market) -> dict[str, tuple[float, .
     Sharpe is accepted under population (ddof=0) or sample (ddof=1) standard deviation,
     and max drawdown with the running peak started at equity[0] or at initial_cash. These
     are reporting conventions, not defects. Sharpe is absent when it is undefined.
+
+    A definition named in ``rec.conventions`` replaces the default for its metric instead of
+    adding to it, so declaring one never widens what passes.
     """
     ann, equity, excess = _excess_returns(rec, market)
     again = recompute_metrics(rec, market)
@@ -525,6 +635,11 @@ def accepted_metrics(rec: RunRecord, market: Market) -> dict[str, tuple[float, .
     mdd_cash = _max_drawdown(equity, initial_peak=rec.initial_cash)
     if mdd_cash.hex() != again["max_drawdown"].hex():
         allowed["max_drawdown"] = (again["max_drawdown"], mdd_cash)
+    for key, value in _declared_metrics(rec, market).items():
+        if value is None:
+            allowed.pop(key, None)
+        else:
+            allowed[key] = (value,)
     return allowed
 
 
@@ -541,6 +656,10 @@ def _recompute(rec: RunRecord, market: Market) -> ProbeResult:
     """
     if not rec.ledger:
         return _summary("M-recompute", 0, [], "")
+    unknown = sorted(set(rec.conventions) - set(METRIC_CONVENTIONS))
+    if unknown:
+        why = f"unknown metric convention {unknown[0]!r}; known: {', '.join(METRIC_CONVENTIONS)}"
+        return probe_result("M-recompute", 1, 1, 1, 0, None, why)
     allowed = accepted_metrics(rec, market)
     keys = [k for k in METRIC_KEYS if k in allowed]
     wrong = [k for k in keys if not metric_matches(rec.metrics[k], allowed[k])]

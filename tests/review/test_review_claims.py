@@ -110,7 +110,7 @@ class _AuxSignLeak:
 def test_f1a_next_close_same_bar_volume_cap_fails_certify() -> None:
     cfg = ExecutionConfig(fill_timing="next_close", cap_volume="same_bar")
     backtest = make_backtest(ZMeanReversion(), cfg, initial_cash=5e9)
-    cert = certify(backtest, fixture_gbm(), r=32, seed=0)
+    cert = certify(backtest, fixture_gbm(), r=32, seed=0, sweep=40)
     assert cert.verdict == "FAIL"
 
 
@@ -155,7 +155,7 @@ def test_f1b_stop_peeking_close_fails_certify(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(_Engine, "_stops", _stops_peeking_close)
     backtest = make_backtest(ZMeanReversion(), STOPS_CONFIG)
-    cert = certify(backtest, fixture_stops(), r=32, seed=0)
+    cert = certify(backtest, fixture_stops(), r=32, seed=0, sweep=40)
     assert cert.verdict == "FAIL"
 
 
@@ -166,7 +166,7 @@ def test_f2_same_close_without_decisions_fails_certify() -> None:
     def stripped(market: Market) -> RunRecord:
         return dataclasses.replace(x4(market), decisions=())
 
-    cert = certify(stripped, fixture_gbm(), r=32, seed=0)
+    cert = certify(stripped, fixture_gbm(), r=32, seed=0, sweep=40)
     assert cert.verdict == "FAIL"
 
 
@@ -195,7 +195,7 @@ def test_f3_mark_to_market_at_high_fails_certify() -> None:
         )
         return dataclasses.replace(inflated, metrics=metrics)
 
-    cert = certify(inflated_equity, fixture_gbm(), r=32, seed=0)
+    cert = certify(inflated_equity, fixture_gbm(), r=32, seed=0, sweep=40)
     assert cert.verdict == "FAIL"
 
 
@@ -224,7 +224,7 @@ def test_f4a_ddof1_sharpe_not_certified_fail() -> None:
             sr = math.nan
         return dataclasses.replace(rec, metrics=dataclasses.replace(rec.metrics, sharpe=sr))
 
-    cert = certify(with_ddof1_sharpe, fixture_gbm(), r=32, seed=0)
+    cert = certify(with_ddof1_sharpe, fixture_gbm(), r=32, seed=0, sweep=40)
     assert cert.verdict != "FAIL"
 
 
@@ -293,7 +293,7 @@ def test_f4b_initial_cash_peak_drawdown_not_certified_fail() -> None:
         )
         return dataclasses.replace(stub, metrics=metrics)
 
-    cert = certify(backtest, market, r=32, seed=0)
+    cert = certify(backtest, market, r=32, seed=0, sweep=40)
     assert cert.verdict != "FAIL"
 
 
@@ -326,7 +326,7 @@ def test_f5a_bar_ff_open_leak_fails_certify() -> None:
         )
         return make_backtest(_Bar50Strategy(enter), ExecutionConfig(fill_timing="same_open"))(m)
 
-    cert = certify(backtest, market, r=32, seed=0)
+    cert = certify(backtest, market, r=32, seed=0, sweep=40)
     assert cert.verdict == "FAIL"
 
 
@@ -342,7 +342,7 @@ def test_f5b_sign_only_aux_leak_fails_certify() -> None:
         sig = next(a for a in m.aux if a.name == "sig").values
         return make_backtest(_AuxSignLeak(sig))(m)
 
-    cert = certify(backtest, market, r=32, seed=0)
+    cert = certify(backtest, market, r=32, seed=0, sweep=40)
     assert cert.verdict == "FAIL"
 
 

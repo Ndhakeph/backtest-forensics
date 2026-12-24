@@ -1,4 +1,4 @@
-.PHONY: test lint types mutants stress reproduce check
+.PHONY: test lint types mutants stress real-engine reproduce check
 
 lint:
 	uv run ruff check src tests scripts
@@ -8,13 +8,16 @@ types:
 	uv run mypy
 
 test:
-	uv run pytest --cov=btforensics --cov-report=term-missing
+	uv run pytest -n auto --cov=btforensics --cov-report=term-missing
 
 mutants:
 	uv run btf mutants
 
 stress:
 	uv run python scripts/stress.py --out reports/stress.md
+
+real-engine:
+	uv run --with backtesting==0.6.6 python scripts/real_engine.py --out reports/real-engine/backtesting-0.6.6.md
 
 check: lint types test
 	uv run python scripts/check_provenance.py --tracked

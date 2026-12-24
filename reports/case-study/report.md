@@ -1,7 +1,7 @@
 # Case Study Report: Naive vs Audited Backtest
 
 - Manifest: `data/manifest.json` (SHA-256: `f0fc4a41ab5485dd043be42c5f6fd0274a729af007b4256a5aca5436c564b212`)
-- Commit: `b72ad92`
+- Commit: `38008d5`
 - Range: 2010-01-04 to 2025-12-31 (3949 trading days)
 - Grid size: N = 15 declared variants; certifier r = 32, seed = 0; baseline rf = 6.50%
 
@@ -41,19 +41,20 @@
 ## Certificate
 
 - Overall verdict: **FAIL** (r = 32, seed = 0)
-- Failing probes/invariants: F-future, L2-fees, L4-range, M-recompute
+- Failing probes/invariants: F-future, F-sweep, L2-fees, L4-range, M-recompute
 
 | Probe | Verdict | Detected / Live | Samples | Errors | First bar | Detail |
 |---|---|---:|---:|---:|---:|---|
 | F-future | FAIL | 13/32 | 32 | 0 | 14 | detected/live by kind: nan 7/7, reverse 0/6, shuffle 0/8, x100 0/4, zero 6/7 |
 | F-truncate | PASS | 0/32 | 32 | 0 | - | detected/live by kind: cut 0/32 |
-| F-samebar | PASS | 0/30 | 32 | 0 | - | detected/live by kind: a 0/24, b 0/25, c 0/17 |
-| F-aux | PASS | 0/15 | 32 | 0 | - | detected/live by kind: rf 0/15 |
-| F-actions | PASS | 0/32 | 32 | 0 | - | detected/live by kind: alter 0/18, drop 0/14 |
+| F-samebar | PASS | 0/32 | 32 | 0 | - | detected/live by kind: a 0/27, b 0/27, c 0/23, d 0/23 |
+| F-aux | PASS | 0/16 | 32 | 0 | - | detected/live by kind: rf 0/16 |
+| F-actions | PASS | 0/32 | 32 | 0 | - | detected/live by kind: alter 0/15, drop 0/17 |
+| F-sweep | FAIL | 67/256 | 256 | 0 | 14 | 256 of 3949 bars tested; detected/live by kind: close 0/256, exit 4/18, open 67/256 |
 | L1-cash | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break |
 | L2-fees | FAIL | 2340/4899 | 4899 | 0 | 15 | 2340 of 4899 break; LT.NS bar 15: charged 20.00, the schedule asks 1392.98 |
 | L3-solvency | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break; lowest cash 1.5714626234786822 |
-| L4-range | FAIL | 7/4899 | 4899 | 0 | 408 | 7 of 4899 break; INFY.NS bar 408 stop at 2325.5994186 outside [2170.514297606422, 2275.1370000009997] |
+| L4-range | FAIL | 31/4899 | 4899 | 0 | 401 | 31 of 4899 break; INFY.NS bar 401 stop fills at 2376.1875, better than the open 2351.0 |
 | L5-position | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break |
 | L6-adverse | PASS | 0/4899 | 4899 | 0 | - | 0 of 4899 break |
 | L7-income | PASS | 0/3981 | 3981 | 0 | - | 0 of 3981 break |
@@ -70,9 +71,10 @@
 |---|---|---:|---:|---:|---:|---|
 | F-future | PASS | 0/32 | 32 | 0 | - | detected/live by kind: nan 0/7, reverse 0/6, shuffle 0/8, x100 0/4, zero 0/7 |
 | F-truncate | PASS | 0/32 | 32 | 0 | - | detected/live by kind: cut 0/32 |
-| F-samebar | PASS | 0/30 | 32 | 0 | - | detected/live by kind: a 0/24, b 0/25, c 0/17 |
-| F-aux | PASS | 0/15 | 32 | 0 | - | detected/live by kind: rf 0/15 |
-| F-actions | PASS | 0/32 | 32 | 0 | - | detected/live by kind: alter 0/18, drop 0/14 |
+| F-samebar | PASS | 0/32 | 32 | 0 | - | detected/live by kind: a 0/27, b 0/27, c 0/23, d 0/23 |
+| F-aux | PASS | 0/16 | 32 | 0 | - | detected/live by kind: rf 0/16 |
+| F-actions | PASS | 0/32 | 32 | 0 | - | detected/live by kind: alter 0/15, drop 0/17 |
+| F-sweep | PASS | 0/256 | 256 | 0 | - | 256 of 3949 bars tested; detected/live by kind: close 0/256, exit 0/22, open 0/256 |
 | L1-cash | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break |
 | L2-fees | PASS | 0/4848 | 4848 | 0 | - | 0 of 4848 break |
 | L3-solvency | PASS | 0/3949 | 3949 | 0 | - | 0 of 3949 break; lowest cash 0.6655823832538231 |

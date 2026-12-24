@@ -21,10 +21,10 @@ def test_cli_mutants_only_flag(capsys: pytest.CaptureFixture[str], tmp_path: Pat
     assert "Reviewer-found defects caught: 0/0" in text
     assert "95% CI" not in text
     assert "Controls flagged: 0/1" in text
-    assert "| T4 | temporal | FAIL | FAIL | F-samebar |" in text
+    assert "| T4 | temporal | FAIL | FAIL | F-samebar, F-sweep |" in text
     data = json.loads(out.read_text())
     assert [r["id"] for r in data["rows"]] == ["T4", "C0a"]  # catalogue order
-    assert data["rows"][0]["failing"] == ["F-samebar"]
+    assert data["rows"][0]["failing"] == ["F-samebar", "F-sweep"]
     assert any(p["ci"] is not None for p in data["rows"][0]["probes"])
     assert "ci" not in data["summary"]
     assert data["summary"]["reviewer_found"] == [0, 0]
@@ -59,7 +59,7 @@ def test_runner_mismatch_exits_one(
         for m in catalogue.CATALOGUE
     )
     monkeypatch.setattr(catalogue, "CATALOGUE", rows)
-    assert main(["mutants", "--r", "16", "--only", "C0a"]) == 1
+    assert main(["mutants", "--r", "16", "--only", "C0a", "--jobs", "1"]) == 1
     assert "Mismatches: C0a" in capsys.readouterr().out
 
 

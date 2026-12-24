@@ -12,6 +12,13 @@ Two comparison rules, on purpose:
   decision may read the print it executes at), fills with exec_time < theta, and ledger
   rows stamped (bar, 15:30) < theta must be bit-identical.
 
+Two ways of choosing where to look, for the same reason:
+
+- **Sampled** (the five probes above): r random draws each, with an exact interval on the
+  share of draws that detect. A leak on few bars can slip between the draws.
+- **Swept** (F-sweep): the time-stamped rule at every bar of the market, first to last, so a
+  leak on one bar has nowhere to hide. It draws nothing at random and claims no interval.
+
 Comparison is on canonical records in which every float is ``float.hex``, so NaN compares
 equal to NaN and nothing passes by rounding. A perturbed run that raises is counted under
 ``errors`` and is never evidence of a leak.
@@ -22,16 +29,25 @@ from __future__ import annotations
 import math
 import random
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from btforensics.data import CLOSE_MIN, FIELDS, OPEN_MIN, PRINT_MIN, Bars, Instant, Market
+from btforensics.data import (
+    CLOSE_MIN,
+    FIELDS,
+    OPEN_MIN,
+    PRINT_MIN,
+    AuxSeries,
+    Bars,
+    Instant,
+    Market,
+)
 from btforensics.engine.record import Backtest, RunRecord
 from btforensics.integrity.stats import clopper_pearson
 
 Verdict = Literal["PASS", "FAIL", "NO-EVIDENCE", "N/A"]
-PROBES = ("F-future", "F-truncate", "F-samebar", "F-aux", "F-actions")
+PROBES = ("F-future", "F-truncate", "F-samebar", "F-aux", "F-actions", "F-sweep")
 MODES = ("x100", "shuffle", "reverse", "nan", "zero")
 BarTuple = tuple[float, float, float, float, float]  # open, high, low, close, volume
 
@@ -39,6 +55,8 @@ BarTuple = tuple[float, float, float, float, float]  # open, high, low, close, v
 # open or close lands 5 to 95% of the way up the new range, so the bar stays valid.
 HIGH_LOW_STRETCH = (0.01, 0.10)
 INSIDE_RANGE = (0.05, 0.95)
+SHOCK = 4.0  # F-sweep multiplies or divides every later price by this, against the real move
+VOLUME_SHOCK = 100.0
 VOLUME_FACTOR = (0.02, 2.0)  # log-uniform, so a same-bar volume cap can bind
 AUX_BUMP = (0.5, 1.5)
 ACTION_BUMP = (0.2, 0.8)
@@ -410,6 +428,13 @@ def _truncate(
 
     A market cut at c+1 has no bar c+1, so a run on it cannot emit an item for that bar;
     comparing by execution time instead would fail a causal same-open engine on absence.
+
+    For the same reason some engines emit no decision that would execute past the last bar.
+    When the baseline shows that habit (nothing past its own end) and so does the cut run,
+    the baseline's decisions for the missing bar are left out of the comparison. An engine
+    that books a close fill only when it moves on to the next bar never fills at its last
+    close; by the same test, bar c's close fills and ledger row are then left out. A leak in
+    those is still visible to F-future and F-sweep, which keep the bars after c.
     """
     tally = _Tally()
     c = rng.randint(ff, len(market) - 2)
@@ -417,7 +442,20 @@ def _truncate(
     if isinstance(pert, str):
         tally.error(pert)
         return tally
-    tally.outcome("cut", any(i.bar <= c for i in base.fills), prefix_diff(base, pert, c))
+    kept = base
+    if not any(i.time[0] >= len(market) for i in base.decisions) and not any(
+        i.time[0] > c for i in pert.decisions
+    ):
+        kept = replace(base, decisions=tuple(i for i in base.decisions if i.time[0] <= c))
+    if (
+        _bar_rule_fills(kept.fills, c, _CLOSES)
+        and not _bar_rule_fills(pert.fills, c, _CLOSES)
+        and not _bar_rule_fills(base.fills, len(market) - 1, _CLOSES)
+    ):
+        fills = tuple(i for i in kept.fills if i.bar != c or i.rule not in _CLOSES)
+        kept = replace(kept, fills=fills, ledger=tuple(i for i in kept.ledger if i.bar != c))
+        pert = replace(pert, ledger=tuple(i for i in pert.ledger if i.bar != c))
+    tally.outcome("cut", any(i.bar <= c for i in base.fills), prefix_diff(kept, pert, c))
     return tally
 
 
@@ -454,6 +492,90 @@ def _bar_rule_fills(items: Sequence[Item], t: int, rules: frozenset[str]) -> lis
     return [i for i in items if i.bar == t and i.rule in rules]
 
 
+def _day_moved(base: Canon, pert: Canon, t: int) -> bool:
+    """True when fills before the close of ``t`` changed.
+
+    A changed high or low can legitimately touch a stop earlier in the day, which changes
+    the position and cash a close fill starts from. Then the close fills say nothing.
+    """
+    now = (t, CLOSE_MIN)
+    return first_diff(_before(base.fills, now), _before(pert.fills, now)) is not None
+
+
+def _only_exits_moved(base: Canon, pert: Canon, t: int) -> bool:
+    """True when fills before the close of ``t`` changed, and only stops and targets did."""
+    now = (t, CLOSE_MIN)
+
+    def others(items: Sequence[Item]) -> list[Item]:
+        return [i for i in _before(items, now) if i.bar < t or i.rule not in _EXITS]
+
+    return _day_moved(base, pert, t) and first_diff(others(base.fills), others(pert.fills)) is None
+
+
+def _rule_diff(base: Canon, pert: Canon, t: int, rules: frozenset[str]) -> tuple[bool, int | None]:
+    """Whether bar ``t`` has fills of ``rules`` to compare, and the bar if they differ."""
+    if rules == _CLOSES and _day_moved(base, pert, t):
+        return False, None
+    before, after = _bar_rule_fills(base.fills, t, rules), _bar_rule_fills(pert.fills, t, rules)
+    return bool(before or after), first_diff(before, after)
+
+
+def _level_diff(
+    base: Canon, pert: Canon, t: int, field: str, opens: Mapping[object, str]
+) -> int | None:
+    """``t`` if moving only that bar's high (low) moved a stop or target price.
+
+    The level is set before the bar opens. A sell stop and a buy limit are triggered by the
+    low, a sell target and a buy stop by the high. So for each symbol:
+
+    - an order that fills in both runs must fill at the same reference price;
+    - an order that fills at the open (``opens``) filled because the open was already
+      through its level, so it must fill in both runs;
+    - an exit triggered by the other extreme must be there in both runs or in neither,
+      unless an order this extreme triggers took its place.
+    """
+
+    def orders(canon: Canon) -> dict[tuple[object, str, object], object]:
+        return {
+            (i.key[1], i.rule, i.key[2]): i.key[4]
+            for i in canon.fills
+            if i.bar == t and i.rule in _EXITS
+        }
+
+    def by_this(rule: str, side: object) -> bool:
+        return ((rule == "stop") == (side == 1)) == (field == "high")
+
+    a, b = orders(base), orders(pert)
+    if any(a[k] != b[k] for k in a.keys() & b.keys()):
+        return t
+    if any({**a, **b}[k] == opens.get(k[0]) for k in a.keys() ^ b.keys()):
+        return t
+    replaced = {s for s, rule, side in (*a, *b) if by_this(rule, side)}
+    return (
+        t
+        if any(
+            side == -1 and not by_this(rule, side) and s not in replaced
+            for s, rule, side in a.keys() ^ b.keys()
+        )
+        else None
+    )
+
+
+def _narrowed(market: Market, t: int, field: str) -> Market:
+    """Bar ``t`` with its high (low) pulled in to the higher (lower) of its open and close."""
+
+    def pulled(b: Bars) -> Bars:
+        ends = (b.open[t], b.close[t])
+        x = max(ends) if field == "high" else min(ends)
+        col = getattr(b, field)
+        return replace(b, **{field: (*col[:t], x, *col[t + 1 :])})
+
+    return replace(market, bars=tuple(pulled(b) for b in market.bars))
+
+
+_EXITS, _CLOSES = frozenset({"stop", "target"}), frozenset({"close"})
+
+
 def _anchor(base: Canon, rules: frozenset[str], t: int, rng: random.Random) -> int:
     """The bar for one fill-anchored draw: an even mixture of two populations.
 
@@ -477,37 +599,47 @@ def _anchor(base: Canon, rules: frozenset[str], t: int, rng: random.Random) -> i
 def _samebar(
     backtest: Backtest, market: Market, base: Canon, ff: int, rng: random.Random
 ) -> _Tally:
-    """Same-bar fields at a random bar t drawn from [ff, n - 1].
+    """Same-bar fields at a random bar t from the first fill on that has an instant to test.
+
+    A bar on which no decision executes and nothing fills has nothing for (a) and (b) to
+    compare, so t is drawn from the bars that have either. A buy-and-hold with one decision
+    is then tested on the one bar where it acts.
 
     For a fill of rule r executing at minute m on bar t, the forbidden fields are
     ``U_r = {f : PRINT_MIN[f] >= m} - FILL_RULES[r].inputs``:
 
     - open (09:15): {high, low, close, volume}  (enforced by (a))
-    - stop, target (09:15): {close, volume}     (enforced by (c))
+    - stop, target (09:15): {close, volume}     (enforced by (c)); the high and low may
+      trigger one but not set its price          (enforced by (d))
     - close (15:30): {high, low, volume}        (enforced by (c))
 
-    Three perturbations per draw:
+    Up to four perturbations per draw:
     (a) per execution instant tau at t, S minus open (where S is the set of bar-t fields
     printing at or after tau): decisions up to tau and fills up to tau not reading any
     perturbed field must not move;
     (b) per tau, all of S (open included): decisions up to tau must not move;
     (c) for each distinct non-empty U_r over non-open rules in ``FILL_RULES``, perturb
     exactly U_r at the bar ``_anchor`` draws and compare that bar's fills of the rules
-    sharing U_r (fills that appear or vanish count).
+    sharing U_r (fills that appear or vanish count);
+    (d) if the baseline has stops or targets, raise the high alone at that same bar, then
+    lower the low alone (see ``_level_diff`` for what may not move).
 
-    (a) and (b) are live when the perturbation moves anything in the record, (c) only when
-    there is a fill of those rules to compare. The three share one draw and count as one
-    sample, reported by kind in the detail. An
-    exception in one perturbation does not discard what the others found.
+    (a) and (b) are live when the perturbation moves anything in the record, (c) and (d) only
+    when there is a fill of those rules to compare. All share one draw and count as one
+    sample, reported by kind in the detail. An exception in one perturbation does not
+    discard what the others found.
     """
     tally = _Tally()
-    t = rng.randint(ff, len(market) - 1)
+    u = rng.randint(ff, len(market) - 1)
+    acts = {i.time[0] for i in (*base.decisions, *base.fills)}
+    active = sorted(acts & set(range(ff, len(market))))
+    t = active[rng.randrange(len(active))]  # never empty: the first fill is at ff
     taus = sorted(
         {i.time for i in base.decisions if i.time[0] == t}
         | {i.time for i in base.fills if i.time[0] == t}
     )
-    live = {"a": False, "b": False, "c": False}
-    hits: dict[str, int | None] = {"a": None, "b": None, "c": None}
+    live = dict.fromkeys("abcd", False)
+    hits: dict[str, int | None] = dict.fromkeys("abcd")
     raised: list[str] = []
 
     def run(kind: str, bar: int, fields: frozenset[str]) -> Canon | None:
@@ -515,7 +647,7 @@ def _samebar(
         if isinstance(got, str):
             raised.append(got)
             return None
-        if kind != "c":
+        if kind in "ab":
             live[kind] = live[kind] or got.full != base.full
         return got
 
@@ -540,16 +672,208 @@ def _samebar(
                 hits["b"], first_diff(_upto(base.decisions, tau), _upto(pb.decisions, tau))
             )
     for u_fields, rules in _RULE_FORBIDDEN:
-        t_c = _anchor(base, rules, t, rng)
+        t_c = _anchor(base, rules, u, rng)
         pc = run("c", t_c, u_fields)
+        if pc is not None and rules == _CLOSES and _day_moved(base, pc, t_c):
+            pc = run("c", t_c, frozenset({"volume"}))  # volume cannot touch a stop
         if pc is not None:
-            before = _bar_rule_fills(base.fills, t_c, rules)
-            after = _bar_rule_fills(pc.fills, t_c, rules)
+            comparable, hit = _rule_diff(base, pc, t_c, rules)
             # An equity mark that moves with the close is no evidence about a fill, so (c)
             # is live only when either run has a fill of these rules on the bar.
-            live["c"] = live["c"] or bool(before or after)
-            hits["c"] = _earliest(hits["c"], first_diff(before, after))
+            live["c"] = live["c"] or comparable
+            hits["c"] = _earliest(hits["c"], hit)
+        if rules == _EXITS and any(i.rule in _EXITS for i in base.fills):
+            opens: dict[object, str] = {
+                s: _h(b.open[t_c]) for s, b in zip(market.symbols, market.bars, strict=True)
+            }
+            for field in ("high", "low"):
+                wider = perturb_samebar(market, t_c, frozenset({field}), rng)
+                for changed in (wider, _narrowed(market, t_c, field)):
+                    pd = _attempt(backtest, changed)
+                    if isinstance(pd, str):
+                        raised.append(pd)
+                        continue
+                    live["d"] = live["d"] or bool(_bar_rule_fills(base.fills, t_c, _EXITS))
+                    hits["d"] = _earliest(hits["d"], _level_diff(base, pd, t_c, field, opens))
     tally.draw(live, hits, raised)
+    return tally
+
+
+def _shocked(market: Market, t: int, *, calm: bool, keep: frozenset[str] = frozenset()) -> Market:
+    """Everything printing from bar ``t`` on, except bar ``t``'s ``keep`` fields, replaced.
+
+    Not at random: each symbol's future is turned against what really happened, measured
+    from the last price known at that instant (the open of ``t`` if kept, else the close
+    before it). Otherwise a decision that read the future could often read a new one and
+    decide the same.
+
+    - Shock (``calm`` False): moves are mirrored and ``SHOCK`` is added in the mirrored
+      direction, so a future gain becomes a large loss and the other way round.
+    - Calm: every later price equals the last known one and the market ends one bar after
+      ``t``, so a decision that dodged a large move no longer has one to dodge.
+
+    Volume turns the same way; ``_turned`` does the auxiliary series. Prices are compared
+    across splits.
+    """
+    n = len(market)
+    end = min(n, t + 2) if calm else n
+    source = market.truncate(end) if calm else market
+    out: list[Bars] = []
+    for sym, b in zip(source.symbols, source.bars, strict=True):
+        last = b.open[t] if "open" in keep or t == 0 else b.close[t - 1]
+        splits = {
+            a.ex_index: a.value for a in source.actions if (a.symbol, a.kind) == (sym, "split")
+        }
+        factor, k = {}, 1.0
+        for i in range(t, end):
+            k *= splits.get(i, 1.0) if i > t or "open" not in keep else 1.0
+            factor[i] = k
+        if not (math.isfinite(last) and last > 0 and all(x > 0 for x in factor.values())):
+            out.append(b)
+            continue
+        push = 1.0 / SHOCK if b.close[t] * factor[t] > last else SHOCK
+
+        def price(
+            x: float, i: int, last: float = last, push: float = push, by: dict[int, float] = factor
+        ) -> float:
+            f = by[i]
+            if calm:
+                return last / f
+            return last / (x * f) * last * push / f if x > 0 else x
+
+        cols = {name: list(getattr(b, name)) for name in FIELDS}
+        for i in range(t, end):
+            o, h, lo, c = (price(x[i], i) for x in (b.open, b.low, b.high, b.close))
+            before = b.volume[t - 1] if t else b.volume[0]
+            up = b.volume[t] > before
+            v = before if calm else b.volume[i] * (1.0 / VOLUME_SHOCK if up else VOLUME_SHOCK)
+            if i == t and keep:  # mix with what is kept, and stay a valid bar
+                o, h, lo, c, v = (
+                    getattr(b, name)[i] if name in keep else x
+                    for name, x in zip(FIELDS, (o, h, lo, c, v), strict=True)
+                )
+                if "high" in keep and "low" in keep:
+                    c = min(h, max(lo, c))
+                elif "close" in keep:
+                    h, lo = max(o, c) * SHOCK, min(o, c) / SHOCK
+                else:
+                    h, lo = max(h, o, c), min(lo, o, c)
+            for name, x in zip(FIELDS, (o, h, lo, c, v), strict=True):
+                cols[name][i] = x
+        out.append(Bars(*(tuple(cols[name]) for name in FIELDS)))
+    theta = (t, CLOSE_MIN if keep else OPEN_MIN)
+    aux = tuple(_turned(a, theta, calm=calm) for a in source.aux)
+    return replace(source, bars=tuple(out), aux=aux)
+
+
+def _turned(series: AuxSeries, theta: Instant, *, calm: bool) -> AuxSeries:
+    """An auxiliary series whose values known from ``theta`` on are replaced.
+
+    Unlike a price, an auxiliary value may be read for its sign, so the shock turns the sign
+    (and lowers a positive series) and the calm run makes every value large and positive.
+    """
+    values = tuple(
+        (abs(x) if calm else -x) * SHOCK if known >= theta else x
+        for x, known in zip(series.values, series.known_at, strict=True)
+    )
+    return replace(series, values=values)
+
+
+def _sweep_bars(base: Canon, n: int, limit: int | None) -> list[int]:
+    """The bars F-sweep tests, in order: all of them, or ``limit`` when that is fewer.
+
+    Under a limit, half go to bars where a new weight takes effect or a fill happens (a
+    strategy that acts once a month leaks where it acts), the rest are spread evenly.
+    """
+    if limit is None or limit >= n:
+        return list(range(n))
+    weights: dict[object, object] = {}
+    active: set[int] = {i.bar for i in base.fills}
+    for d in base.decisions:
+        symbol, weight = d.key[1], d.key[2]
+        if d.time[0] < n and weights.get(symbol, _h(0.0)) != weight:
+            active.add(d.time[0])
+        weights[symbol] = weight
+
+    def spread(bars: Sequence[int], count: int) -> list[int]:
+        count = min(count, len(bars))
+        return [bars[i * len(bars) // count] for i in range(count)]
+
+    chosen = set(spread(sorted(active), (limit + 1) // 2))
+    return sorted(
+        chosen | set(spread([t for t in range(n) if t not in chosen], limit - len(chosen)))
+    )
+
+
+def _sweep(backtest: Backtest, market: Market, base: Canon, limit: int | None) -> _Tally:
+    """The fill-time rule at every bar t, one bar after another, instead of at random bars.
+
+    A run can only answer for the first instant at which its data differ: a backtest that
+    peeks one bar ahead on a single bar is seen only by a run whose data first differ right
+    there. So covering every bar takes at least one run per bar, and this makes two:
+
+    - ``open``: everything from the open of t on is shocked (see ``_shocked``). Decisions
+      executing up to that open, and fills and ledger rows before it, must not move.
+    - ``close``: the open of t is kept and everything after it goes calm. Decisions
+      executing up to the close of t, and fills that read none of the changed fields, must
+      not move.
+
+    When the baseline fills stops, targets or closes, a third kind, ``exit``, changes only
+    what those rules may not read, at bars that carry a position in or have such a fill.
+    One bar is one sample, live if anything in the record moved. Ledger rows are compared
+    only before bar t, so an auxiliary value published after a close and booked at that
+    same close (defect T6) is left to F-aux.
+    """
+    tally = _Tally()
+    n = len(market)
+    later = frozenset({"high", "low", "close", "volume"})
+    rules_used = {i.rule for i in base.fills}
+    held = {i.bar + 1 for i in base.ledger if i.key[2]}
+    for t in _sweep_bars(base, n, limit):
+        live: dict[str, bool] = {}
+        hits: dict[str, int | None] = {}
+        raised: list[str] = []
+
+        def run(changed: Market, raised: list[str] = raised) -> Canon | None:
+            got = _attempt(backtest, changed)
+            if isinstance(got, str):
+                raised.append(got)
+                return None
+            return got
+
+        pert = run(_shocked(market, t, calm=False))
+        if pert is not None:
+            live["open"] = pert.full != base.full
+            hits["open"] = _suffix_check(base, pert, (t, OPEN_MIN))
+        read = later
+        pert = run(_shocked(market, t, calm=True, keep=frozenset({"open"})))
+        if pert is not None and _only_exits_moved(base, pert, t):
+            # A stop that no longer triggers may change what the close trades. Keep the
+            # range too, so the day's stops stay as they were.
+            read = frozenset({"close", "volume"})
+            pert = run(_shocked(market, t, calm=True, keep=frozenset(FIELDS) - read))
+        if pert is not None:
+            now = (t, CLOSE_MIN)
+            live["close"] = pert.full != base.full
+            hits["close"] = _earliest(
+                first_diff(_upto(base.decisions, now), _upto(pert.decisions, now)),
+                first_diff(
+                    _fills_not_reading(base.fills, now, t, read),
+                    _fills_not_reading(pert.fills, now, t, read),
+                ),
+                first_diff(
+                    _before(base.ledger, (t, OPEN_MIN)), _before(pert.ledger, (t, OPEN_MIN))
+                ),
+            )
+        for u_fields, rules in _RULE_FORBIDDEN:
+            if not rules & rules_used or not (t in held or _bar_rule_fills(base.fills, t, rules)):
+                continue
+            pert = run(_shocked(market, t, calm=False, keep=frozenset(FIELDS) - u_fields))
+            if pert is not None:
+                on, hit = _rule_diff(base, pert, t, rules)
+                live["exit"] = live.get("exit", False) or on
+                hits["exit"] = _earliest(hits.get("exit"), hit)
+        tally.draw(live, hits, raised)
     return tally
 
 
@@ -558,9 +882,11 @@ def _aux(backtest: Backtest, market: Market, base: Canon, ff: int, rng: random.R
     k = rng.randrange(len(market.aux))
     series = market.aux[k]
     theta = series.known_at[rng.randint(0, len(market) - 1)]
-    u = rng.uniform(*AUX_BUMP)
+    # Half the draws also turn the sign: a rule that asks only "above zero?" never moves
+    # under a positive factor.
+    factor = (1.0 + rng.uniform(*AUX_BUMP)) * rng.choice((1.0, -1.0))
     values = tuple(
-        x * (1.0 + u) if known >= theta else x
+        x * factor if known >= theta else x
         for x, known in zip(series.values, series.known_at, strict=True)
     )
     aux = (*market.aux[:k], replace(series, values=values), *market.aux[k + 1 :])
@@ -600,9 +926,18 @@ _SampleFn = Callable[[Backtest, Market, Canon, int, random.Random], _Tally]
 
 
 def run_probes(
-    backtest: Backtest, market: Market, baseline: RunRecord, *, r: int, seed: int
+    backtest: Backtest,
+    market: Market,
+    baseline: RunRecord,
+    *,
+    r: int,
+    seed: int,
+    sweep: int | None = None,
 ) -> tuple[ProbeResult, ...]:
-    """The five causal probes, r samples each, from one ``random.Random(seed)``."""
+    """The five sampled probes, r draws each from one ``random.Random(seed)``, then F-sweep.
+
+    ``sweep`` limits how many bars F-sweep tests; None is every bar and 0 turns it off.
+    """
     rng = random.Random(seed)
     base = canonical(baseline)
     n = len(market)
@@ -629,7 +964,20 @@ def run_probes(
         for _ in range(r):
             _merge(total, sample(backtest, market, base, ff, rng))
         results.append(total.result(probe))
+    results.append(_swept(backtest, market, base, sweep))
     return tuple(results)
+
+
+def _swept(backtest: Backtest, market: Market, base: Canon, limit: int | None) -> ProbeResult:
+    """F-sweep as a result: how much of the market it covered, and no sampling interval."""
+    n = len(market)
+    if limit == 0:
+        return probe_result("F-sweep", 0, 0, 0, 0, None, "turned off (sweep 0)", True)
+    if not base.fills:
+        return probe_result("F-sweep", 0, 0, 0, 0, None, "no baseline fill")
+    result = _sweep(backtest, market, base, limit).result("F-sweep")
+    covered = f"{result.samples} of {n} bars tested; {result.detail}"
+    return replace(result, detail=covered, ci=None)
 
 
 def _merge(into: _Tally, one: _Tally) -> None:

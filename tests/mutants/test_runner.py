@@ -51,12 +51,12 @@ def test_families_partition_every_probe_and_invariant() -> None:
 
 def test_ablation_counts_catches_unique_catches_and_survival_without_each_family() -> None:
     s = summary(_expected_rows())
-    assert s.planted == 27 and s.caught == 27
-    assert s.reviewer_found == (9, 9)
+    assert s.planted == 36 and s.caught == 36
+    assert s.reviewer_found == (18, 18)
     by = {a.family: a for a in s.ablation}
     assert by["future-only"].catches == ("T1", "T2", "T3", "T5")
     assert by["future-only"].unique == ()
-    assert len(by["future-only"].without) == 27
+    assert len(by["future-only"].without) == 36
     assert set(by["fill-time"].catches) == {
         "T1",
         "T2",
@@ -70,9 +70,13 @@ def test_ablation_counts_catches_unique_catches_and_survival_without_each_family
         "R1",
         "R2",
         "R5",
+        "R10",
+        "R11",
+        "R16",
+        "R17",
     }
-    assert by["fill-time"].unique == ("T4", "X4", "X5", "R1", "R2", "R5")
-    assert len(by["fill-time"].without) == 21
+    assert by["fill-time"].unique == ("T4", "X4", "X5", "R1", "R2", "R5", "R10", "R16", "R17")
+    assert len(by["fill-time"].without) == 27
     assert by["invariants"].unique == (
         "L1",
         "L2",
@@ -89,12 +93,17 @@ def test_ablation_counts_catches_unique_catches_and_survival_without_each_family
         "R7",
         "R8",
         "R9",
+        "R12",
+        "R13",
+        "R14",
+        "R15",
+        "R18",
     )
-    assert set(by["invariants"].catches) == {*by["invariants"].unique, "T6", "X2"}
-    assert len(by["invariants"].without) == 12
-    assert [i for i, _ in s.survivors_by_design] == ["T7", "K1", "T8"]
-    assert s.controls_flagged == (0, 10)
-    assert s.false_alarms == (0, 11)
+    assert set(by["invariants"].catches) == {*by["invariants"].unique, "T6", "X2", "R11"}
+    assert len(by["invariants"].without) == 16
+    assert [i for i, _ in s.survivors_by_design] == ["T7", "K1", "T9", "T8"]
+    assert s.controls_flagged == (0, 14)
+    assert s.false_alarms == (0, 15)
     assert s.mismatches == ()
 
 
@@ -112,21 +121,21 @@ def test_render_headline_lines_present() -> None:
     text = render(rows, summary(rows))
     lines = text.splitlines()
     for line in (
-        "Planted defects caught: 27/27 (census of hand-built catalogue)",
-        "Reviewer-found defects caught: 9/9",
-        "Future-only probes (the common open-source check) catch: 4/27",
-        "Caught only by the fill-time rule: T4, X4, X5, R1, R2, R5",
+        "Planted defects caught: 36/36 (census of hand-built catalogue)",
+        "Reviewer-found defects caught: 18/18",
+        "Future-only probes (the common open-source check) catch: 4/36",
+        "Caught only by the fill-time rule: T4, X4, X5, R1, R2, R5, R10, R16, R17",
         "Caught only by ledger and metric invariants: L1, L2, L3, L4, L5, X1, X3, M1, M2, R3, R4, "
-        "R6, R7, R8, R9",
-        "Survivors by design: T7, K1, T8",
-        "Controls flagged: 0/10",
-        "Two-way score: 27/27 planted defects detected; 0/11 false alarms among controls and"
+        "R6, R7, R8, R9, R12, R13, R14, R15, R18",
+        "Survivors by design: T7, K1, T9, T8",
+        "Controls flagged: 0/14",
+        "Two-way score: 36/36 planted defects detected; 0/15 false alarms among controls and"
         " equivalents",
         "| family | probes | catches | only it catches | still caught without it |",
-        "| future-only | F-future, F-truncate | 4/27 | 0 | 27/27 |",
-        "| fill-time | F-actions, F-aux, F-samebar | 12/27 | 6 | 21/27 |",
+        "| future-only | F-future, F-truncate | 4/36 | 0 | 36/36 |",
+        "| fill-time | F-actions, F-aux, F-samebar, F-sweep | 16/36 | 9 | 27/36 |",
         "| invariants | D-declared, L-equity, L1-cash, L2-fees, L3-solvency, L4-range, "
-        "L5-position, L6-adverse, L7-income, M-recompute | 17/27 | 15 | 12/27 |",
+        "L5-position, L6-adverse, L7-income, M-recompute | 23/36 | 20 | 16/36 |",
     ):
         assert line in lines, line
     assert "95% CI" not in text
@@ -189,14 +198,14 @@ def test_runner_reads_the_catalogue_at_call_time(monkeypatch: pytest.MonkeyPatch
     assert row.actual == "PASS" and not row.matches
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize("mid", [m.id for m in CATALOGUE])
-def test_each_catalogue_row_matches(mid: str) -> None:
-    (row,) = run_catalogue(r=16, seed=0, only=[mid])
-    shown = "; ".join(
-        f"{p.probe}={p.verdict} {p.detected}/{p.live}" for p in row.certificate.results
-    )
-    assert row.matches, f"{mid}: actual {row.actual}, failing {sorted(row.failing)}; {shown}"
+def test_rows_do_not_depend_on_the_number_of_processes() -> None:
+    """The full catalogue runs in CI through ``btf mutants``, which exits 1 on a mismatch."""
+    ids = ["L1", "R4"]
+    one, two = (run_catalogue(r=2, seed=0, only=ids, jobs=n) for n in (1, 2))
+    assert [x.certificate for x in one] == [x.certificate for x in two]
+    assert all(x.matches for x in one)
+    with pytest.raises(ValueError, match="jobs"):
+        run_catalogue(r=2, only=ids, jobs=0)
 
 
 def test_render_shows_errors_per_probe_when_any_sample_raised() -> None:

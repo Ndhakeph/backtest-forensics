@@ -184,6 +184,8 @@ def test_certify_clean_reference_c0(tmp_path: Path) -> None:
             "16",
             "--seed",
             "0",
+            "--sweep",
+            "20",
             "--commit",
             "deadbeef",
         ]
@@ -257,6 +259,8 @@ def test_certify_clean_reference_c0(tmp_path: Path) -> None:
             "16",
             "--seed",
             "0",
+            "--sweep",
+            "20",
             "--commit",
             "deadbeef",
         ]
@@ -286,6 +290,8 @@ def test_certify_leak_t4_same_open(tmp_path: Path) -> None:
             "16",
             "--seed",
             "0",
+            "--sweep",
+            "20",
         ]
     )
     assert code == 1
@@ -299,7 +305,7 @@ def test_certify_leak_t4_same_open(tmp_path: Path) -> None:
     assert set(samebar[0]) == {"id", "result", "severity", "verdict", "first_bar", "detail"}
 
     md = (out / "report.md").read_text(encoding="utf-8")
-    assert "1 Critical, 0 Major findings" in md
+    assert "2 Critical, 0 Major findings" in md  # F-samebar and F-sweep
     assert "Overall verdict: FAIL." in md
 
 
@@ -320,6 +326,8 @@ def test_certify_major_finding_respects_fail_on(tmp_path: Path) -> None:
             "4",
             "--seed",
             "0",
+            "--sweep",
+            "20",
             "--fail-on",
             "critical",
         ]
@@ -338,6 +346,8 @@ def test_certify_major_finding_respects_fail_on(tmp_path: Path) -> None:
             "4",
             "--seed",
             "0",
+            "--sweep",
+            "20",
         ]
     )
     assert code_major == 1
@@ -493,6 +503,8 @@ def test_fail_on_minor_turns_no_evidence_into_exit_one(tmp_path: Path) -> None:
             "2",
             "--seed",
             "0",
+            "--sweep",
+            "20",
         ]
     )
     assert code_crit == 0
@@ -517,6 +529,8 @@ def test_fail_on_minor_turns_no_evidence_into_exit_one(tmp_path: Path) -> None:
             "2",
             "--seed",
             "0",
+            "--sweep",
+            "20",
             "--fail-on",
             "minor",
         ]
@@ -578,8 +592,8 @@ def test_report_date_and_empty_ledger_and_bad_return() -> None:
 
 def _certify(target: str, out: Path, *extra: str) -> int:
     name = f"{__name__}:{target}"
-    argv = ["certify", name, "--market", "fixture_gbm", "--out", str(out), "--r", "2", *extra]
-    return main(argv)
+    argv = ["certify", name, "--market", "fixture_gbm", "--out", str(out), "--r", "2"]
+    return main([*argv, "--sweep", "4", *extra])
 
 
 @pytest.mark.parametrize(
@@ -629,3 +643,17 @@ def test_report_states_what_a_pass_can_miss(tmp_path: Path) -> None:
     assert "| leak shows on | r = 32 | r = 128 |" in md
     assert "| 1% of bars | 72.5% | 27.6% |" in md
     assert "| 10% of bars | 3.4% | 0.0% |" in md
+    assert "F-sweep tested 4 of 300 bars." in md
+
+
+def test_report_says_how_far_the_sweep_went(tmp_path: Path) -> None:
+    assert _certify("clean_bt", tmp_path / "off", "--sweep", "0") == 0
+    assert "F-sweep did not run" in (tmp_path / "off" / "report.md").read_text(encoding="utf-8")
+    assert _certify("clean_bt", tmp_path / "all", "--sweep", "300") == 0
+    md = (tmp_path / "all" / "report.md").read_text(encoding="utf-8")
+    assert "F-sweep tested all 300 bars" in md
+
+
+def test_a_negative_sweep_exits_two(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _certify("clean_bt", tmp_path / "out", "--sweep", "-1") == 2
+    assert "--sweep must be 0 or more" in capsys.readouterr().err

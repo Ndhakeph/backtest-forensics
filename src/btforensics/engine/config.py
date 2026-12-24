@@ -18,6 +18,8 @@ _CHOICES: dict[str, tuple[str, ...]] = {
     "fill_price": ("reference", "bar_best"),
     "stop_fill": ("gap_aware", "at_stop"),
     "stop_trigger": ("intrabar", "close_confirmed"),
+    "target_fill": ("at_level", "at_high"),
+    "stop_trail": ("off", "prior_high", "same_bar_high"),
     "cap_volume": ("trailing20", "same_bar"),
     "adjustment": ("forward_causal", "full_sample_back"),
     "fill_series": ("raw", "adjusted"),
@@ -48,6 +50,11 @@ class ExecutionConfig:
     position_from_ordered_qty: bool = False  # L5
     stop_fill: Literal["gap_aware", "at_stop"] = "gap_aware"  # X1
     stop_trigger: Literal["intrabar", "close_confirmed"] = "intrabar"  # R2
+    target_fill: Literal["at_level", "at_high"] = "at_level"  # R16
+    # A trailing stop sits stop_pct below the highest price since entry. "prior_high" (C9)
+    # counts highs up to the previous bar, which is all anyone knows when the bar opens;
+    # "same_bar_high" (R11) lifts today's stop with a high that may print after the fill.
+    stop_trail: Literal["off", "prior_high", "same_bar_high"] = "off"
     participation: float = 0.10
     cap_volume: Literal["trailing20", "same_bar"] = "trailing20"  # X5
     adjustment: Literal["forward_causal", "full_sample_back"] = "forward_causal"  # T5
@@ -59,6 +66,7 @@ class ExecutionConfig:
     ann_factor: float = 252.0  # M1 sets 365.0 on daily bars
     sharpe_on_excess: bool = True  # M2
     cash_yield: bool = True  # idle cash earns aux "rf" when present, so T6 has a channel
+    yield_per_symbol: bool = False  # R14: the daily credit sits inside the loop over symbols
     # Daily bars cannot say whether the stop or the target printed first when both lie
     # inside [low, high] and the open lies between them. "stop_first" is the pessimistic
     # reading; intrabar.interval() runs both and reports the spread.

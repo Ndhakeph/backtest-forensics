@@ -64,6 +64,7 @@ DEFAULT_RF: float = 0.065
 RF_SENSITIVITY_EXTRA: tuple[float, ...] = (0.05, 0.08)
 PBO_S_PRIMARY: int = 10
 PBO_S_GRID: tuple[int, ...] = (8, 10, 12, 16)
+SWEEP_BARS = 256  # bars F-sweep tests per certificate; all of them would take hours
 DSR_THRESHOLD: float = 0.95
 PBO_THRESHOLD: float = 0.5
 BOOTSTRAP_MEAN_BLOCK: float = 20.0
@@ -960,8 +961,12 @@ def run(
     seed: int = 0,
     rf: float = DEFAULT_RF,
     commit: str | None = None,
+    sweep: int | None = SWEEP_BARS,
 ) -> dict[str, object]:
-    """Execute the full pre-registered case study and write results.json, report.md, waterfall."""
+    """Execute the full pre-registered case study and write results.json, report.md, waterfall.
+
+    ``sweep`` is the number of bars F-sweep tests in each certificate (None for all of them).
+    """
     raw_market = load(manifest)
     market = with_constant_rf(raw_market, annual=rf)
 
@@ -992,13 +997,14 @@ def run(
     # (b) Certify the naive winner.
     winner_naive_bt = make_backtest(winner_strategy, NAIVE, NAIVE_COSTS)
     # Held to the dated fee schedule, so the certificate can see the COSTS defect too.
-    cert = certify(winner_naive_bt, market, r=r, seed=seed, costs=AUDITED_COSTS)
+    cert = certify(winner_naive_bt, market, r=r, seed=seed, costs=AUDITED_COSTS, sweep=sweep)
     audited_cert = certify(
         make_backtest(winner_strategy, AUDITED, AUDITED_COSTS),
         market,
         r=r,
         seed=seed,
         costs=AUDITED_COSTS,
+        sweep=sweep,
     )
 
     # (c) 2^6 factorial and Shapley attribution on the winner (base = audited).
@@ -1128,6 +1134,7 @@ def run(
             "manifest_sha256": sha256(manifest),
             "commit": commit,
             "r": r,
+            "sweep": sweep,
             "seed": seed,
             "rf": rf,
             "symbols": list(market.symbols),

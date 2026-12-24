@@ -2,10 +2,15 @@ name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -25,8 +30,20 @@ jobs:
         run: uv run ruff check src tests scripts && uv run ruff format --check src tests scripts
       - name: Types
         run: uv run mypy
-      - name: Tests and coverage
-        run: uv run pytest --cov=btforensics --cov-report=term-missing
+      - name: Tests, without the long certifier runs
+        run: uv run pytest -n auto -m "not slow"
+
+  full:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: uv sync --locked
+      - name: All tests and coverage
+        run: uv run pytest -n auto --cov=btforensics --cov-report=term-missing
       - name: Mutant catalogue (exits 1 on any mismatch)
         run: uv run btf mutants --r 32 --seed 0
       - name: Provenance and hygiene

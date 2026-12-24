@@ -4,8 +4,8 @@ The score is an ablation over three probe families, so no family is credited wit
 just because it was counted first:
 
 - future-only: F-future and F-truncate, the conventional suffix check existing tools ship;
-- fill-time: F-samebar, F-aux and F-actions, the rule that nothing printing at or after an
-  execution instant may move what executes there;
+- fill-time: F-samebar, F-aux, F-actions and F-sweep, the rule that nothing printing at or
+  after an execution instant may move what executes there (F-sweep applies it at every bar);
 - invariants: the ledger, metric and declaration checks.
 
 For each family: the planted defects it catches at all, those only it catches, and those
@@ -15,7 +15,9 @@ L6-adverse) counts as caught for both of its families and unique to neither.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+import multiprocessing
+from collections.abc import Collection, Iterable, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from typing import Literal
 
@@ -26,7 +28,7 @@ from btforensics.mutants.catalogue import Mutant
 Actual = Literal["PASS", "FAIL", "NO-EVIDENCE"]
 FAMILIES: tuple[tuple[str, frozenset[str]], ...] = (
     ("future-only", frozenset({"F-future", "F-truncate"})),
-    ("fill-time", frozenset({"F-samebar", "F-aux", "F-actions"})),
+    ("fill-time", frozenset({"F-samebar", "F-aux", "F-actions", "F-sweep"})),
     ("invariants", frozenset(INVARIANTS)),
 )
 CONTROL_CLASSES = ("boundary", "control")  # must pass; with "equivalent", the false alarms
@@ -81,19 +83,39 @@ def _matches(m: Mutant, actual: Actual, failing: frozenset[str]) -> bool:
     return actual == "PASS"
 
 
+def _certify_row(mid: str, r: int, seed: int) -> Certificate:
+    """One row's certificate, looked up by id: a row's market and backtest cannot be pickled."""
+    m = next(m for m in catalogue.CATALOGUE if m.id == mid)
+    return certify(m.backtest(), m.market(), r=r, seed=seed, costs=m.costs)
+
+
 def run_catalogue(
-    r: int = 32, seed: int = 0, only: Collection[str] | None = None
+    r: int = 32, seed: int = 0, only: Collection[str] | None = None, jobs: int = 1
 ) -> tuple[Row, ...]:
-    """Certify every row (or the ids in ``only``, in catalogue order) with r samples a probe."""
+    """Certify every row (or the ids in ``only``, in catalogue order) with r samples a probe.
+
+    ``jobs`` is the number of processes; it changes the running time and nothing else.
+    """
+    if jobs < 1:
+        raise ValueError(f"jobs must be at least 1, got {jobs}")
     rows_in = catalogue.CATALOGUE  # read at call time, so tests can patch the catalogue
     if only is not None:
         unknown = sorted(set(only) - {m.id for m in rows_in})
         if unknown:
             raise ValueError(f"unknown mutant ids: {', '.join(unknown)}")
         rows_in = tuple(m for m in rows_in if m.id in set(only))
+    ids = [m.id for m in rows_in]
+    n = len(ids)
+    certs: Iterable[Certificate]
+    if jobs == 1:
+        certs = map(_certify_row, ids, [r] * n, [seed] * n)
+    else:
+        # A fresh interpreter each: forking a process that already has threads can deadlock.
+        spawn = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(min(jobs, max(n, 1)), mp_context=spawn) as pool:
+            certs = list(pool.map(_certify_row, ids, [r] * n, [seed] * n))
     rows: list[Row] = []
-    for m in rows_in:
-        cert = certify(m.backtest(), m.market(), r=r, seed=seed, costs=m.costs)
+    for m, cert in zip(rows_in, certs, strict=True):
         actual = _actual(cert)
         failing = cert.failing()
         rows.append(Row(m, cert, actual, failing, _matches(m, actual, failing)))
