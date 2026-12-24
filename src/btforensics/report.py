@@ -17,14 +17,22 @@ from pathlib import Path
 from typing import Literal
 
 import btforensics
+from btforensics.costs import CostModel, IndiaDelivery
 from btforensics.data import Market, loader
 from btforensics.data.loader import DataError
 from btforensics.engine import fixtures
 from btforensics.engine.record import METRIC_KEYS, Backtest, RunRecord
-from btforensics.integrity import Certificate, ProbeResult, check_invariants, overall, run_probes
-from btforensics.integrity.invariants import ABS_TOL, REL_TOL, recompute_metrics
+from btforensics.integrity import (
+    Certificate,
+    NotRepeatable,
+    ProbeResult,
+    certify_run,
+    miss_probability,
+)
+from btforensics.integrity.invariants import accepted_metrics, metric_matches
 
 __all__ = [
+    "COST_SCHEDULES",
     "CRITICAL_RESULTS",
     "FAIL_ON_RANK",
     "MAJOR_RESULTS",
@@ -53,7 +61,13 @@ FailOn = Literal["critical", "major", "minor"]
 CRITICAL_RESULTS: frozenset[str] = frozenset(
     {"L1-cash", "L3-solvency", "L5-position", "D-declared"}
 )
-MAJOR_RESULTS: frozenset[str] = frozenset({"L4-range", "L6-adverse", "M-recompute"})
+MAJOR_RESULTS: frozenset[str] = frozenset(
+    {"L2-fees", "L4-range", "L6-adverse", "L7-income", "M-recompute"}
+)
+COST_SCHEDULES: dict[str, CostModel] = {"nse-delivery": IndiaDelivery()}
+"""Fee schedules ``--costs`` can hold a backtest to. Zero brokerage, so only statutory and
+exchange charges are demanded: a broker may charge more, never less."""
+LEAK_SHARES = (0.01, 0.05, 0.10)  # shares of bars for the "what a PASS can miss" table
 
 SEVERITY_RANK: dict[Severity, int] = {"Minor": 1, "Major": 2, "Critical": 3}
 FAIL_ON_RANK: dict[FailOn, int] = {"minor": 1, "major": 2, "critical": 3}
@@ -161,12 +175,6 @@ def _fmt_ci(ci: tuple[float, float] | None) -> str:
     return f"[{ci[0]:.3f}, {ci[1]:.3f}]"
 
 
-def _close(a: float, b: float) -> bool:
-    if not (math.isfinite(a) and math.isfinite(b)):
-        return float(a).hex() == float(b).hex()
-    return abs(a - b) <= ABS_TOL + REL_TOL * max(abs(a), abs(b))
-
-
 # ------------------------------------------------------------ severity and findings
 
 
@@ -214,7 +222,7 @@ def extract_findings(results: Sequence[ProbeResult]) -> tuple[Finding, ...]:
     return tuple(out)
 
 
-def should_fail(findings: Sequence[Finding], fail_on: FailOn = "critical") -> bool:
+def should_fail(findings: Sequence[Finding], fail_on: FailOn = "major") -> bool:
     """True when at least one finding is at or above ``fail_on``."""
     threshold = FAIL_ON_RANK[fail_on]
     return any(SEVERITY_RANK[f.severity] >= threshold for f in findings)
@@ -308,6 +316,7 @@ def build_evidence(
     market_spec: MarketSpec,
     certificate: Certificate,
     commit: str | None = None,
+    costs: str | None = None,
 ) -> dict[str, object]:
     """Build the ``evidence.json`` payload."""
     per_result: dict[str, dict[str, object]] = {}
@@ -324,6 +333,7 @@ def build_evidence(
         "market": market_spec.evidence_value(),
         "r": certificate.r,
         "seed": certificate.seed,
+        "costs": costs,
         "commit": commit,
         "python_version": platform.python_version(),
         "platform": platform.platform(),
@@ -341,6 +351,7 @@ def render_markdown(
     findings: Sequence[Finding],
     evidence: Mapping[str, object],
     report_date: str | None = None,
+    costs: str | None = None,
 ) -> str:
     """Render deterministic ASCII Markdown with the eight validation sections in order."""
     market = market_spec.market
@@ -364,6 +375,14 @@ def render_markdown(
             f"Overall verdict: {certificate.verdict}."
         )
 
+    fees = next((x for x in certificate.results if x.probe == "L2-fees"), None)
+    if fees is not None and not costs:
+        opinion += " Fee levels were not checked against a schedule (--costs)."
+    if baseline.fills and not any(f.fee_total for f in baseline.fills):
+        opinion += " This backtest charges no fees."
+    if baseline.leverage_allowed:
+        opinion += " The record allows leverage, so negative cash was not tested."
+
     lines: list[str] = ["# Backtest Certification Report"]
     if report_date is not None:
         lines.extend(["", f"Date: {report_date}"])
@@ -384,6 +403,7 @@ def render_markdown(
             f"- Symbols: {len(market.symbols)} ({', '.join(market.symbols)})",
             f"- Samples per probe (r): {certificate.r}",
             f"- Seed: {certificate.seed}",
+            f"- Cost schedule: {costs if costs is not None else 'none given'}",
             "",
             "| result | verdict | first bar | detail |",
             "|---|---|---|---|",
@@ -443,6 +463,21 @@ def render_markdown(
             f"{item.errors} | {_fmt_ci(item.ci)} |"
         )
 
+    lines.extend(
+        [
+            "",
+            "What a PASS can miss: the chance that one probe's draws all skip a leak that shows "
+            "on only some bars. Raise --r to shrink it.",
+            "",
+            "| leak shows on | " + f"r = {certificate.r} | r = {4 * certificate.r} |",
+            "|---|---|---|",
+        ]
+    )
+    for share in LEAK_SHARES:
+        now = miss_probability(share, certificate.r)
+        more = miss_probability(share, 4 * certificate.r)
+        lines.append(f"| {share:.0%} of bars | {now:.1%} | {more:.1%} |")
+
     # 5. Ledger reconciliation
     final_cash = baseline.ledger[-1].cash if baseline.ledger else baseline.initial_cash
     final_equity = baseline.ledger[-1].equity if baseline.ledger else baseline.initial_cash
@@ -467,7 +502,7 @@ def render_markdown(
     )
 
     # 6. Reported metrics vs recomputed
-    recomputed = recompute_metrics(baseline, market) if baseline.ledger else {}
+    accepted = accepted_metrics(baseline, market) if baseline.ledger else {}
     lines.extend(
         [
             "",
@@ -479,17 +514,19 @@ def render_markdown(
     )
     for key in METRIC_KEYS:
         reported = baseline.metrics[key]
-        recomp = recomputed.get(key)
-        if recomp is None:
+        values = accepted.get(key)
+        if values is None:
             rec_str, diff_str, match_str = "n/a", "-", "n/a"
         else:
+            # Compare with the accepted convention nearest to the report, as M-recompute does.
+            recomp = min(values, key=lambda v: abs(v - reported) if math.isfinite(v) else math.inf)
             rec_str = _fmt_num(recomp)
             diff_str = (
                 _fmt_num(reported - recomp)
                 if math.isfinite(reported) and math.isfinite(recomp)
                 else "-"
             )
-            match_str = "yes" if _close(reported, recomp) else "NO"
+            match_str = "yes" if metric_matches(reported, values) else "NO"
         lines.append(f"| {key} | {_fmt_num(reported)} | {rec_str} | {diff_str} | {match_str} |")
 
     # 7. What daily data cannot tell you
@@ -522,6 +559,7 @@ def render_markdown(
         [
             f"- r: {evidence['r']}",
             f"- seed: {evidence['seed']}",
+            f"- costs: {costs if costs is not None else 'none'}",
             f"- commit: {commit_val if commit_val is not None else 'none'}",
             f"- python_version: {evidence['python_version']}",
             f"- platform: {evidence['platform']}",
@@ -542,24 +580,43 @@ def certify_target(
     seed: int = 0,
     commit: str | None = None,
     report_date: str | None = None,
+    costs: str | None = None,
 ) -> ReportBundle:
-    """Resolve target and market, run the certifier, and build the report bundle."""
+    """Resolve target and market, run the certifier, and build the report bundle.
+
+    ``costs`` names a schedule in ``COST_SCHEDULES`` that every fill must at least pay.
+    """
     if r < 1:
         raise CertifyInputError(f"--r must be at least 1, got {r}")
     backtest = load_target(target)
     resolved = load_market(market_spec)
-    baseline = backtest(resolved.market)
-    results = (
-        *run_probes(backtest, resolved.market, baseline, r=r, seed=seed),
-        *check_invariants(baseline, resolved.market),
-    )
-    certificate = Certificate(results, overall(results), seed, r)
+    if costs is not None and costs not in COST_SCHEDULES:
+        raise CertifyInputError(
+            f"unknown cost schedule {costs!r}; expected one of {sorted(COST_SCHEDULES)}"
+        )
+    schedule = COST_SCHEDULES[costs] if costs is not None else None
+    try:
+        backtest(resolved.market)
+    except Exception as exc:  # the target's own failure is an input error, never a verdict
+        raise CertifyInputError(
+            f"target {target!r} raised {type(exc).__name__} on the unmodified market: "
+            f"{_one_line(exc)}"
+        ) from exc
+    try:
+        certificate, baseline = certify_run(
+            backtest, resolved.market, r=r, seed=seed, costs=schedule
+        )
+    except NotRepeatable as exc:
+        raise CertifyInputError(f"target {target!r}: {_one_line(exc)}") from exc
+    except LookupError as exc:
+        raise CertifyInputError(f"cost schedule {costs!r}: {_one_line(exc)}") from exc
     findings = extract_findings(certificate.results)
     evidence = build_evidence(
         target=target,
         market_spec=resolved,
         certificate=certificate,
         commit=commit,
+        costs=costs,
     )
     markdown = render_markdown(
         target=target,
@@ -569,6 +626,7 @@ def certify_target(
         findings=findings,
         evidence=evidence,
         report_date=report_date,
+        costs=costs,
     )
     return ReportBundle(
         target=target,
