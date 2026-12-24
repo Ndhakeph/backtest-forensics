@@ -641,6 +641,27 @@ def _fmt_opt(val: object, fmt: str = ".4f") -> str:
     return str(val)
 
 
+def _render_certificate(title: str, cert: Certificate) -> list[str]:
+    failing = ", ".join(sorted(cert.failing())) or "none"
+    lines = [
+        "",
+        f"## {title}",
+        "",
+        f"- Overall verdict: **{cert.verdict}** (r = {cert.r}, seed = {cert.seed})",
+        f"- Failing probes/invariants: {failing}",
+        "",
+        "| Probe | Verdict | Detected / Live | Samples | Errors | First bar | Detail |",
+        "|---|---|---:|---:|---:|---:|---|",
+    ]
+    for p in cert.results:
+        fb = "-" if p.first_bar is None else str(p.first_bar)
+        lines.append(
+            f"| {p.probe} | {p.verdict} | {p.detected}/{p.live} | {p.samples} | "
+            f"{p.errors} | {fb} | {p.detail} |"
+        )
+    return lines
+
+
 def _render_attribution_section(
     title: str,
     res: ResponseAttribution,
@@ -703,6 +724,7 @@ def _render_attribution_section(
 def _render_report(
     payload: Mapping[str, object],
     cert: Certificate,
+    audited_cert: Certificate,
     attributions: Mapping[str, ResponseAttribution],
 ) -> str:
     """Render the complete ASCII markdown report with every pre-registered section."""
@@ -754,26 +776,8 @@ def _render_report(
         assert isinstance(row, dict)
         lines.append(f"| {row['label']} | {row['strategy']} | {_fmt_opt(row['reported_sharpe'])} |")
 
-    failing_list = sorted(cert.failing())
-    failing_txt = ", ".join(failing_list) if failing_list else "none"
-    lines.extend(
-        [
-            "",
-            "## Certificate",
-            "",
-            f"- Overall verdict: **{cert.verdict}** (r = {cert.r}, seed = {cert.seed})",
-            f"- Failing probes/invariants: {failing_txt}",
-            "",
-            "| Probe | Verdict | Detected / Live | Samples | Errors | First bar | Detail |",
-            "|---|---|---:|---:|---:|---:|---|",
-        ]
-    )
-    for p in cert.results:
-        fb = "-" if p.first_bar is None else str(p.first_bar)
-        lines.append(
-            f"| {p.probe} | {p.verdict} | {p.detected}/{p.live} | {p.samples} | "
-            f"{p.errors} | {fb} | {p.detail} |"
-        )
+    lines.extend(_render_certificate("Certificate", cert))
+    lines.extend(_render_certificate("Certificate of the audited configuration", audited_cert))
 
     lines.extend(["", "## Attribution", ""])
     lines.extend(_render_attribution_section("Primary response", attributions["primary"]))
@@ -942,7 +946,6 @@ def _render_report(
             "the intrabar interval.",
             "- Market microstructure omitted: no opening/closing auctions, circuit limits, or "
             "T+1 settlement mechanics.",
-            "- The fee reconciliation invariant is not implemented.",
             "",
         ]
     )
@@ -988,7 +991,15 @@ def run(
 
     # (b) Certify the naive winner.
     winner_naive_bt = make_backtest(winner_strategy, NAIVE, NAIVE_COSTS)
-    cert = certify(winner_naive_bt, market, r=r, seed=seed)
+    # Held to the dated fee schedule, so the certificate can see the COSTS defect too.
+    cert = certify(winner_naive_bt, market, r=r, seed=seed, costs=AUDITED_COSTS)
+    audited_cert = certify(
+        make_backtest(winner_strategy, AUDITED, AUDITED_COSTS),
+        market,
+        r=r,
+        seed=seed,
+        costs=AUDITED_COSTS,
+    )
 
     # (c) 2^6 factorial and Shapley attribution on the winner (base = audited).
     attributions = run_attribution(market, winner_strategy, factors=NAIVE_FACTORS)
@@ -1132,6 +1143,7 @@ def run(
             "grid": naive_rows,
         },
         "certificate": _serialize_certificate(cert),
+        "audited_certificate": _serialize_certificate(audited_cert),
         "attribution": {
             "computable": attr_computable,
             "status": "ok" if attr_computable else "not computable",
@@ -1181,7 +1193,7 @@ def run(
         json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )
     (out_dir / "report.md").write_text(
-        _render_report(payload, cert, attributions), encoding="utf-8"
+        _render_report(payload, cert, audited_cert, attributions), encoding="utf-8"
     )
     (out_dir / "waterfall.svg").write_text(
         render_waterfall_svg(primary_attr, winner_label), encoding="utf-8"
