@@ -495,7 +495,9 @@ def _samebar(
     exactly U_r at the bar ``_anchor`` draws and compare that bar's fills of the rules
     sharing U_r (fills that appear or vanish count).
 
-    The three share one draw and count as one sample, reported by kind in the detail. An
+    (a) and (b) are live when the perturbation moves anything in the record, (c) only when
+    there is a fill of those rules to compare. The three share one draw and count as one
+    sample, reported by kind in the detail. An
     exception in one perturbation does not discard what the others found.
     """
     tally = _Tally()
@@ -513,7 +515,8 @@ def _samebar(
         if isinstance(got, str):
             raised.append(got)
             return None
-        live[kind] = live[kind] or got.full != base.full
+        if kind != "c":
+            live[kind] = live[kind] or got.full != base.full
         return got
 
     for tau in taus:
@@ -540,13 +543,12 @@ def _samebar(
         t_c = _anchor(base, rules, t, rng)
         pc = run("c", t_c, u_fields)
         if pc is not None:
-            hits["c"] = _earliest(
-                hits["c"],
-                first_diff(
-                    _bar_rule_fills(base.fills, t_c, rules),
-                    _bar_rule_fills(pc.fills, t_c, rules),
-                ),
-            )
+            before = _bar_rule_fills(base.fills, t_c, rules)
+            after = _bar_rule_fills(pc.fills, t_c, rules)
+            # An equity mark that moves with the close is no evidence about a fill, so (c)
+            # is live only when either run has a fill of these rules on the bar.
+            live["c"] = live["c"] or bool(before or after)
+            hits["c"] = _earliest(hits["c"], first_diff(before, after))
     tally.draw(live, hits, raised)
     return tally
 

@@ -401,3 +401,12 @@ def test_samebar_looks_for_withheld_stops_where_no_stop_filled() -> None:
     assert [f for f in gap_only.fills if f.bar == 4] == [f for f in base.fills if f.bar == 4]
     res = _by_name(run_probes(bt, market, base, r=64, seed=0))["F-samebar"]
     assert res.verdict == "FAIL" and res.first_bar == 8, res.detail
+
+
+def test_samebar_c_is_live_only_when_there_is_a_fill_to_compare() -> None:
+    """An equity mark that moves with the close says nothing about stop or close fills."""
+    market = fixture_gbm()
+    bt = make_backtest(ZMeanReversion(), ExecutionConfig())  # open fills only
+    res = _by_name(run_probes(bt, market, bt(market), r=8, seed=0))["F-samebar"]
+    assert res.verdict == "PASS" and res.live > 0
+    assert "c " not in res.detail, res.detail

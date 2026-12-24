@@ -48,7 +48,7 @@ Letting `stop` and `target` (at `09:15`) read `high` and `low` is the one delibe
 
 **Why `F-future` and `F-truncate` are bar-indexed on purpose.** Common open-source checkers corrupt or cut bars after `c` and compare `bar <= c`. Mirroring that rule lets our ablation measure what it misses. Because `bar <= c` excludes bar `c+1`, a decision on `c+1` reading `close[c+1]` and filling at `open[c+1]` (same-open) or `close[c+1]` (same-close) is invisible to both probes. Also, a market cut at `c` lacks bar `c+1`, so time-stamped comparison would fail clean engines on absence.
 
-**`F-samebar`: perturbations (a), (b), (c) and fill-anchored draws.** One draw applies all three perturbations and counts as one sample, however many of them detect something. Every draw keeps OHLCV valid (`high` stretches 1% to 10% above fixed prices, `low` 1% to 10% below, redrawn `open`/`close` lands 5% to 95% inside `[low, high]`, `volume` scales log-uniformly by 0.02x to 2.0x). For each uniform bar `t` in `[ff, n-1]`:
+**`F-samebar`: perturbations (a), (b), (c) and fill-anchored draws.** One draw applies all three perturbations and counts as one sample, however many of them detect something. A perturbation is live when it moves something in the record; for (c), only when there is a fill of those rules to compare, since an equity mark that moves with the close is no evidence about a fill. Every draw keeps OHLCV valid (`high` stretches 1% to 10% above fixed prices, `low` 1% to 10% below, redrawn `open`/`close` lands 5% to 95% inside `[low, high]`, `volume` scales log-uniformly by 0.02x to 2.0x). For each uniform bar `t` in `[ff, n-1]`:
 
 - **(a)** For each execution instant `tau` on bar `t`, take bar-`t` fields `S` printing at or after `tau` and perturb `S - {open}`. Decisions and non-reading fills up to `tau` (by `FILL_RULES`) must stay bit-identical.
 - **(b)** Perturb all of `S` (including `open` at `09:15`); decisions with `exec_time <= tau` must stay bit-identical, catching decisions reading their own execution print.
@@ -124,7 +124,7 @@ For each probe with `live > 0`, `clopper_pearson` computes the exact two-sided 9
 **How it works.** Flipping defects one at a time depends on order whenever defects interact (e.g., costs bite harder when another bug adds trades).
 
 1. **Full `2^k` factorial (`run_factorial`).** Evaluates all `2^k` subsets of up to `k=6` toggles (`Factor`, at most 64 runs) in bitmask order from audited (`empty`) to naive (`all`). Non-finite cells store `None`, causing attribution to raise.
-2. **Shapley values two ways (`attribute`).** Splits `v(all)-v(none)` via two independent algorithms that must agree per factor within `1e-9`:
+2. **Shapley values two ways (`attribute`).** Splits `v(all)-v(none)` via two independent algorithms that must agree per factor within `1e-9` (relative, for values above 1):
    - *Permutations* (`shapley_by_permutation`, Shapley 1953): averages marginal jumps `v(S U {i})-v(S)` over all `k!` orders.
    - *Harsanyi dividends* (`shapley_by_dividends`, Harsanyi 1963): computes coalition synergy `d(S) = sum_{T<=S} (-1)^(|S|-|T|)*v(T)` (Moebius inversion) and splits equally: `phi_i = sum_{i in S} d(S)/|S|`.
 3. **Identity vs cross-check.** Every permutation telescopes from `v(none)` to `v(all)`, so `sum(phi) = v(all)-v(none)` is an algebraic identity for any table, not evidence. Agreement between permutations and dividends to `1e-9` is the real cross-check.

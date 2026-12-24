@@ -254,7 +254,7 @@ search", never "does not exist". I read these projects; I have not run them side
 ## Reproduce everything
 
 ```bash
-make check        # ruff, mypy --strict, 570 tests (98.6% coverage), provenance scan
+make check        # ruff, mypy --strict, 572 tests (98.6% coverage), provenance scan
 make mutants      # the 41-row catalogue
 make stress       # the honest and broken backtests outside it
 make reproduce    # refetch, verify SHA-256 against data/manifest.json, mutants, case study

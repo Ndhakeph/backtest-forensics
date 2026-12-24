@@ -420,3 +420,14 @@ def test_table_and_runner_validation_errors() -> None:
     dups = [Factor("A", lambda s: s), Factor("A", lambda s: s)]
     with pytest.raises(AttributionError, match="duplicate"):
         run_factorial(market, base, dups, ann_log_return)
+
+
+def test_a_response_in_rupees_is_not_failed_for_rounding() -> None:
+    """Values near 1e9 carry float cancellation near 1e-7, above the absolute tolerance."""
+    factors = ("A", "B", "C", "D", "E", "F")
+    values: dict[frozenset[str], float | None] = {
+        s: 1e9 * math.sin(1.0 + sum(3.7 ** (factors.index(n) + 1) for n in s))
+        for s in coalitions(factors)
+    }
+    attr = attribute(FactorialTable(factors=factors, values=values))
+    assert math.isclose(math.fsum(attr.phi.values()), attr.v_all - attr.v_none, rel_tol=1e-9)
