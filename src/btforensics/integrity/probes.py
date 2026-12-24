@@ -336,6 +336,25 @@ class _Tally:
         self.errors += 1
         self.names[name] += 1
 
+    def draw(
+        self, live: dict[str, bool], hits: dict[str, int | None], raised: Sequence[str]
+    ) -> None:
+        """One draw that ran several perturbations, keyed by kind.
+
+        It is one sample however many of them raised, live if any was live, detected if any
+        hit, and also an error if any raised, so one draw can count as both.
+        """
+        self.samples += 1
+        self.errors += bool(raised)
+        self.names.update(raised)
+        self.live += any(live.values())
+        self.kinds.update(f"{k}:live" for k, on in live.items() if on)
+        self.kinds.update(f"{k}:hit" for k, bar in hits.items() if bar is not None)
+        first = _earliest(*hits.values())
+        if first is not None:
+            self.detected += 1
+            self.first = _earliest(first, self.first)
+
     def outcome(self, kind: str, live: bool, first: int | None) -> None:
         self.samples += 1
         if live:
@@ -435,6 +454,26 @@ def _bar_rule_fills(items: Sequence[Item], t: int, rules: frozenset[str]) -> lis
     return [i for i in items if i.bar == t and i.rule in rules]
 
 
+def _anchor(base: Canon, rules: frozenset[str], t: int, rng: random.Random) -> int:
+    """The bar for one fill-anchored draw: an even mixture of two populations.
+
+    Half the draws land on a bar where the baseline fills under ``rules``. Those are rare
+    (a stop touch), so a uniform bar almost never finds one. The other half land where such
+    a fill could have happened but did not, because a leak can also withhold a fill: a bar
+    carrying a position in for stops and targets, and the uniform bar ``t`` for the rest.
+    Each draw is an iid draw from that stated mixture, so the interval stays valid.
+    """
+    filled = sorted({i.bar for i in base.fills if i.rule in rules})
+    if rules <= {"stop", "target"}:
+        first = min((i.bar for i in base.fills), default=0)
+        idle = [i.bar + 1 for i in base.ledger[:-1] if i.key[2] and i.bar >= first]
+    else:
+        idle = []
+    if filled and rng.random() < 0.5:
+        return filled[rng.randrange(len(filled))]
+    return idle[rng.randrange(len(idle))] if idle else t
+
+
 def _samebar(
     backtest: Backtest, market: Market, base: Canon, ff: int, rng: random.Random
 ) -> _Tally:
@@ -447,18 +486,19 @@ def _samebar(
     - stop, target (09:15): {close, volume}     (enforced by (c))
     - close (15:30): {high, low, volume}        (enforced by (c))
 
-    Three perturbations per sampled bar t:
+    Three perturbations per draw:
     (a) per execution instant tau at t, S minus open (where S is the set of bar-t fields
     printing at or after tau): decisions up to tau and fills up to tau not reading any
     perturbed field must not move;
     (b) per tau, all of S (open included): decisions up to tau must not move;
     (c) for each distinct non-empty U_r over non-open rules in ``FILL_RULES``, perturb
-    exactly U_r at a bar t_c drawn uniformly from the baseline's bars that carry a fill of
-    those rules (t when there are none) and compare bar-t_c fills of the rules sharing U_r
-    (fills that appear or vanish count).
+    exactly U_r at the bar ``_anchor`` draws and compare that bar's fills of the rules
+    sharing U_r (fills that appear or vanish count).
 
-    An exception on one perturbation is counted under ``errors`` without discarding hits
-    recorded by other perturbations on the same bar.
+    (a) and (b) are live when the perturbation moves anything in the record, (c) only when
+    there is a fill of those rules to compare. The three share one draw and count as one
+    sample, reported by kind in the detail. An
+    exception in one perturbation does not discard what the others found.
     """
     tally = _Tally()
     t = rng.randint(ff, len(market) - 1)
@@ -466,75 +506,50 @@ def _samebar(
         {i.time for i in base.decisions if i.time[0] == t}
         | {i.time for i in base.fills if i.time[0] == t}
     )
-    live = False
-    succeeded = 0
-    hits_a: list[int | None] = []
-    hits_b: list[int | None] = []
-    hits_c: list[int | None] = []
+    live = {"a": False, "b": False, "c": False}
+    hits: dict[str, int | None] = {"a": None, "b": None, "c": None}
+    raised: list[str] = []
+
+    def run(kind: str, bar: int, fields: frozenset[str]) -> Canon | None:
+        got = _attempt(backtest, perturb_samebar(market, bar, fields, rng))
+        if isinstance(got, str):
+            raised.append(got)
+            return None
+        if kind != "c":
+            live[kind] = live[kind] or got.full != base.full
+        return got
+
     for tau in taus:
         s_fields = frozenset(f for f in FIELDS if PRINT_MIN[f] >= tau[1])
         a_fields = s_fields - {"open"}
-        pa: Canon | str | None = None
-        if a_fields:
-            pa = _attempt(backtest, perturb_samebar(market, t, a_fields, rng))
-            if isinstance(pa, str):
-                tally.error(pa)
-            else:
-                succeeded += 1
-                live = live or pa.full != base.full
-                hits_a.append(
-                    _earliest(
-                        first_diff(_upto(base.decisions, tau), _upto(pa.decisions, tau)),
-                        first_diff(
-                            _fills_not_reading(base.fills, tau, t, a_fields),
-                            _fills_not_reading(pa.fills, tau, t, a_fields),
-                        ),
-                    )
-                )
-        if not s_fields:
-            continue
-        if s_fields == a_fields:
-            if not isinstance(pa, Canon):
-                continue
-            pb = pa  # at the close, S has no open, so (a) and (b) perturb the same set
-        else:
-            got = _attempt(backtest, perturb_samebar(market, t, s_fields, rng))
-            if isinstance(got, str):
-                tally.error(got)
-                continue
-            pb = got
-            succeeded += 1
-            live = live or pb.full != base.full
-        hits_b.append(first_diff(_upto(base.decisions, tau), _upto(pb.decisions, tau)))
-    for u_fields, rules in _RULE_FORBIDDEN:
-        # Fill-anchored: a stop or close fill can only betray an undeclared read on a bar
-        # where that rule fills, and such bars are rare (a stop touch), so a uniform t
-        # almost never lands on one. Draw t_c uniformly from the baseline's bars carrying
-        # a fill of these rules (falling back to t when there are none); each sample is
-        # still an iid draw from a stated set, so the interval stays valid.
-        anchors = sorted({i.time[0] for i in base.fills if i.rule in rules})
-        t_c = anchors[rng.randrange(len(anchors))] if anchors else t
-        pc = _attempt(backtest, perturb_samebar(market, t_c, u_fields, rng))
-        if isinstance(pc, str):
-            tally.error(pc)
-        else:
-            succeeded += 1
-            live = live or pc.full != base.full
-            hits_c.append(
+        pa = run("a", t, a_fields)
+        if pa is not None:
+            hits["a"] = _earliest(
+                hits["a"],
+                first_diff(_upto(base.decisions, tau), _upto(pa.decisions, tau)),
                 first_diff(
-                    _bar_rule_fills(base.fills, t_c, rules),
-                    _bar_rule_fills(pc.fills, t_c, rules),
-                )
+                    _fills_not_reading(base.fills, tau, t, a_fields),
+                    _fills_not_reading(pa.fills, tau, t, a_fields),
+                ),
             )
-    if succeeded > 0:
-        first_a, first_b, first_c = _earliest(*hits_a), _earliest(*hits_b), _earliest(*hits_c)
-        if first_a is None and first_b is not None:
-            kind = "b"
-        elif first_a is None and first_c is not None:
-            kind = "c"
-        else:
-            kind = "a"
-        tally.outcome(kind, live, _earliest(first_a, first_b, first_c))
+        if s_fields == a_fields:
+            continue  # at the close S has no open, so (a) already covers (b)
+        pb = run("b", t, s_fields)
+        if pb is not None:
+            hits["b"] = _earliest(
+                hits["b"], first_diff(_upto(base.decisions, tau), _upto(pb.decisions, tau))
+            )
+    for u_fields, rules in _RULE_FORBIDDEN:
+        t_c = _anchor(base, rules, t, rng)
+        pc = run("c", t_c, u_fields)
+        if pc is not None:
+            before = _bar_rule_fills(base.fills, t_c, rules)
+            after = _bar_rule_fills(pc.fills, t_c, rules)
+            # An equity mark that moves with the close is no evidence about a fill, so (c)
+            # is live only when either run has a fill of these rules on the bar.
+            live["c"] = live["c"] or bool(before or after)
+            hits["c"] = _earliest(hits["c"], first_diff(before, after))
+    tally.draw(live, hits, raised)
     return tally
 
 

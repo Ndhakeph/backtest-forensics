@@ -27,7 +27,7 @@ from btforensics.engine.fixtures import (
     fixture_split,
     fixture_stops,
 )
-from btforensics.integrity import Certificate, certify
+from btforensics.integrity import Certificate, NotRepeatable, certify
 from btforensics.integrity.probes import canonical, corrupt_suffix, prefix_diff
 
 pytestmark = pytest.mark.slow  # full certifier runs; CI runs them, `-m "not slow"` skips
@@ -69,7 +69,13 @@ CASES: tuple[tuple[str, tuple[tuple[str, object], ...], str, float, frozenset[st
         1e6,
         frozenset({"F-actions", "F-truncate"}),
     ),
-    ("T6", (("rf_from", "auction_date"),), "rate", 1e6, frozenset({"F-aux", "M-recompute"})),
+    (
+        "T6",
+        (("rf_from", "auction_date"),),
+        "rate",
+        1e6,
+        frozenset({"F-aux", "L7-income", "M-recompute"}),
+    ),
     ("L1", (("debit_fees", False),), "gbm", 1e6, frozenset({"L1-cash"})),
     ("L2", (("slippage_sign_bug", True),), "gbm", 1e6, frozenset({"L6-adverse"})),
     ("L3", (("size_with_costs", False),), "gbm", 1e6, frozenset({"L3-solvency"})),
@@ -313,3 +319,19 @@ def test_reviewer_defects_and_metric_convention_controls() -> None:
     assert c4.verdict == "PASS", _show(c4)
     c5 = cert((("dd_peak", "initial_cash"),), "gbm", 1e6, R_TABLE)
     assert c5.verdict == "PASS", _show(c5)
+
+
+def test_a_backtest_that_changes_between_runs_is_refused_not_failed() -> None:
+    inner = make_backtest(ZMeanReversion())
+    runs = 0
+
+    def drifting(market: Market) -> RunRecord:
+        nonlocal runs
+        runs += 1
+        rec = inner(market)
+        return dataclasses.replace(
+            rec, metrics=dataclasses.replace(rec.metrics, sharpe=float(runs))
+        )
+
+    with pytest.raises(NotRepeatable, match="random seed"):
+        certify(drifting, fixture_gbm(), r=1)

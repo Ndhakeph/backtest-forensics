@@ -2,7 +2,7 @@
   "inputs": {
     "manifest_path": "data/manifest.json",
     "manifest_sha256": "f0fc4a41ab5485dd043be42c5f6fd0274a729af007b4256a5aca5436c564b212",
-    "commit": "5a6f686",
+    "commit": "b72ad92",
     "r": 32,
     "seed": 0,
     "rf": 0.065,
@@ -107,6 +107,7 @@
     "verdict": "FAIL",
     "failing": [
       "F-future",
+      "L2-fees",
       "L4-range",
       "M-recompute"
     ],
@@ -124,7 +125,7 @@
         "detail": "detected/live by kind: nan 7/7, reverse 0/6, shuffle 0/8, x100 0/4, zero 6/7",
         "ci": [
           0.23698410055174313,
-          0.5935507534235231
+          0.5935507534235229
         ]
       },
       {
@@ -145,28 +146,28 @@
         "probe": "F-samebar",
         "verdict": "PASS",
         "samples": 32,
-        "live": 32,
+        "live": 30,
         "detected": 0,
         "errors": 0,
         "first_bar": null,
-        "detail": "detected/live by kind: a 0/32",
+        "detail": "detected/live by kind: a 0/24, b 0/25, c 0/17",
         "ci": [
           0.0,
-          0.10888116067935316
+          0.11570330822202801
         ]
       },
       {
         "probe": "F-aux",
         "verdict": "PASS",
         "samples": 32,
-        "live": 12,
+        "live": 15,
         "detected": 0,
         "errors": 0,
         "first_bar": null,
-        "detail": "detected/live by kind: rf 0/12",
+        "detail": "detected/live by kind: rf 0/15",
         "ci": [
           0.0,
-          0.2646484693970511
+          0.21801936091053398
         ]
       },
       {
@@ -177,7 +178,7 @@
         "detected": 0,
         "errors": 0,
         "first_bar": null,
-        "detail": "detected/live by kind: alter 0/20, drop 0/12",
+        "detail": "detected/live by kind: alter 0/18, drop 0/14",
         "ci": [
           0.0,
           0.10888116067935316
@@ -195,6 +196,20 @@
         "ci": [
           0.0,
           0.0009336938576734806
+        ]
+      },
+      {
+        "probe": "L2-fees",
+        "verdict": "FAIL",
+        "samples": 4899,
+        "live": 4899,
+        "detected": 2340,
+        "errors": 0,
+        "first_bar": 15,
+        "detail": "2340 of 4899 break; LT.NS bar 15: charged 20.00, the schedule asks 1392.98",
+        "ci": [
+          0.4635761035814736,
+          0.4917475530577219
         ]
       },
       {
@@ -254,6 +269,20 @@
         ]
       },
       {
+        "probe": "L7-income",
+        "verdict": "PASS",
+        "samples": 3981,
+        "live": 3981,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 3981 break",
+        "ci": [
+          0.0,
+          0.0009261921338161367
+        ]
+      },
+      {
         "probe": "L-equity",
         "verdict": "PASS",
         "samples": 3949,
@@ -293,6 +322,224 @@
         "ci": [
           0.0,
           0.0007527027893358368
+        ]
+      }
+    ]
+  },
+  "audited_certificate": {
+    "verdict": "PASS",
+    "failing": [],
+    "r": 32,
+    "seed": 0,
+    "probes": [
+      {
+        "probe": "F-future",
+        "verdict": "PASS",
+        "samples": 32,
+        "live": 32,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "detected/live by kind: nan 0/7, reverse 0/6, shuffle 0/8, x100 0/4, zero 0/7",
+        "ci": [
+          0.0,
+          0.10888116067935316
+        ]
+      },
+      {
+        "probe": "F-truncate",
+        "verdict": "PASS",
+        "samples": 32,
+        "live": 32,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "detected/live by kind: cut 0/32",
+        "ci": [
+          0.0,
+          0.10888116067935316
+        ]
+      },
+      {
+        "probe": "F-samebar",
+        "verdict": "PASS",
+        "samples": 32,
+        "live": 30,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "detected/live by kind: a 0/24, b 0/25, c 0/17",
+        "ci": [
+          0.0,
+          0.11570330822202801
+        ]
+      },
+      {
+        "probe": "F-aux",
+        "verdict": "PASS",
+        "samples": 32,
+        "live": 15,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "detected/live by kind: rf 0/15",
+        "ci": [
+          0.0,
+          0.21801936091053398
+        ]
+      },
+      {
+        "probe": "F-actions",
+        "verdict": "PASS",
+        "samples": 32,
+        "live": 32,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "detected/live by kind: alter 0/18, drop 0/14",
+        "ci": [
+          0.0,
+          0.10888116067935316
+        ]
+      },
+      {
+        "probe": "L1-cash",
+        "verdict": "PASS",
+        "samples": 3949,
+        "live": 3949,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 3949 break",
+        "ci": [
+          0.0,
+          0.0009336938576734806
+        ]
+      },
+      {
+        "probe": "L2-fees",
+        "verdict": "PASS",
+        "samples": 4848,
+        "live": 4848,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 4848 break",
+        "ci": [
+          0.0,
+          0.0007606180614747461
+        ]
+      },
+      {
+        "probe": "L3-solvency",
+        "verdict": "PASS",
+        "samples": 3949,
+        "live": 3949,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 3949 break; lowest cash 0.6655823832538231",
+        "ci": [
+          0.0,
+          0.0009336938576734806
+        ]
+      },
+      {
+        "probe": "L4-range",
+        "verdict": "PASS",
+        "samples": 4848,
+        "live": 4848,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 4848 break",
+        "ci": [
+          0.0,
+          0.0007606180614747461
+        ]
+      },
+      {
+        "probe": "L5-position",
+        "verdict": "PASS",
+        "samples": 3949,
+        "live": 3949,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 3949 break",
+        "ci": [
+          0.0,
+          0.0009336938576734806
+        ]
+      },
+      {
+        "probe": "L6-adverse",
+        "verdict": "PASS",
+        "samples": 4848,
+        "live": 4848,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 4848 break",
+        "ci": [
+          0.0,
+          0.0007606180614747461
+        ]
+      },
+      {
+        "probe": "L7-income",
+        "verdict": "PASS",
+        "samples": 3981,
+        "live": 3981,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 3981 break",
+        "ci": [
+          0.0,
+          0.0009261921338161367
+        ]
+      },
+      {
+        "probe": "L-equity",
+        "verdict": "PASS",
+        "samples": 3949,
+        "live": 3949,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 3949 break",
+        "ci": [
+          0.0,
+          0.0009336938576734806
+        ]
+      },
+      {
+        "probe": "M-recompute",
+        "verdict": "PASS",
+        "samples": 5,
+        "live": 5,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 5 metrics differ",
+        "ci": [
+          0.0,
+          0.5218237501049807
+        ]
+      },
+      {
+        "probe": "D-declared",
+        "verdict": "PASS",
+        "samples": 4848,
+        "live": 4848,
+        "detected": 0,
+        "errors": 0,
+        "first_bar": null,
+        "detail": "0 of 4848 break",
+        "ci": [
+          0.0,
+          0.0007606180614747461
         ]
       }
     ]
@@ -431,7 +678,7 @@
     "total_return": 7.917558098563928,
     "cagr": 0.1498432426510719,
     "max_drawdown": 0.363251473465921,
-    "skew": 0.01457957592137435,
+    "skew": 0.014579575921374313,
     "kurt": 9.350620413145528,
     "psr_0": 0.976549629232912,
     "min_trl_05": 2705.8954787801867,
@@ -442,7 +689,7 @@
         "n_trials_label": "declared",
         "n_trials": 15.0,
         "v_multiplier": 0.5,
-        "dsr": 0.8029315376411367
+        "dsr": 0.8029315376411366
       },
       {
         "n_trials_label": "declared",
@@ -458,37 +705,37 @@
       },
       {
         "n_trials_label": "participation",
-        "n_trials": 2.286521853170942,
+        "n_trials": 2.286521853170941,
         "v_multiplier": 0.5,
         "dsr": 0.942699585507128
       },
       {
         "n_trials_label": "participation",
-        "n_trials": 2.286521853170942,
+        "n_trials": 2.286521853170941,
         "v_multiplier": 1.0,
         "dsr": 0.9204772316483664
       },
       {
         "n_trials_label": "participation",
-        "n_trials": 2.286521853170942,
+        "n_trials": 2.286521853170941,
         "v_multiplier": 2.0,
         "dsr": 0.8786970223026527
       },
       {
         "n_trials_label": "equicorrelation",
-        "n_trials": 6.910975664469159,
+        "n_trials": 6.910975664469158,
         "v_multiplier": 0.5,
         "dsr": 0.8649339681364456
       },
       {
         "n_trials_label": "equicorrelation",
-        "n_trials": 6.910975664469159,
+        "n_trials": 6.910975664469158,
         "v_multiplier": 1.0,
         "dsr": 0.7692602076601069
       },
       {
         "n_trials_label": "equicorrelation",
-        "n_trials": 6.910975664469159,
+        "n_trials": 6.910975664469158,
         "v_multiplier": 2.0,
         "dsr": 0.5864106899027213
       }
@@ -532,9 +779,9 @@
       0.03820626908098474,
       0.9872374829455333
     ],
-    "lo_eta": 20.518000658274225,
-    "lo_eta_ratio": 1.2925125510012658,
-    "lo_adjusted_sharpe": 0.6494425388273903,
+    "lo_eta": 20.518000658274293,
+    "lo_eta_ratio": 1.29251255100127,
+    "lo_adjusted_sharpe": 0.6494425388273924,
     "intrabar": {
       "bounds": {
         "total_return": [
@@ -613,7 +860,7 @@
         "label": "ma_10_100",
         "strategy": "ma(10,100)",
         "sharpe": -0.15651069094921843,
-        "ann_log_return": 0.02597617331764647,
+        "ann_log_return": 0.025976173317646463,
         "status": "ok"
       },
       {

@@ -364,5 +364,49 @@ def test_samebar_keeps_earlier_tau_hit_when_later_tau_raises() -> None:
     assert res.detected == 1
     assert res.live == 1
     assert res.errors == 1
+    assert res.samples == 1  # one draw is one sample, even when it hits and raises
     assert res.first_bar in (1, 2)
     assert "RuntimeError" in res.detail
+
+
+def test_samebar_looks_for_withheld_stops_where_no_stop_filled() -> None:
+    """A leak can veto a fill. The baseline's one stop is a gap exit, which reads no close;
+    the vetoed stop sits on a bar that carries a position but no stop fill."""
+    n = 12
+    px = [100.0] * n
+    opens, lows, closes, highs = px.copy(), [99.0] * n, px.copy(), [101.0] * n
+    opens[4], lows[4], closes[4], highs[4] = 90.0, 89.0, 90.0, 91.0  # gaps through the stop
+    for t in range(5, n):
+        opens[t], lows[t], closes[t], highs[t] = 90.0, 89.5, 90.0, 90.5
+    lows[8] = 80.0  # touches the stop, recovers by the close: vetoed
+    bars = Bars(tuple(opens), tuple(highs), tuple(lows), tuple(closes), (1e6,) * n)
+    market = Market(dates=fixture_gbm().dates[:n], symbols=("AAA",), bars=(bars,))
+    market.validate()
+
+    @dataclasses.dataclass(frozen=True)
+    class HoldHalf:
+        name: str = "hold_half"
+
+        def prepare(self, adj_close: object, cfg: ExecutionConfig) -> None:
+            return None
+
+        def decide(self, state: object, t: int, symbols: tuple[str, ...]) -> dict[str, float]:
+            return {"AAA": 0.5}
+
+    bt = make_backtest(HoldHalf(), ExecutionConfig(stop_pct=0.03, stop_trigger="close_confirmed"))
+    base = bt(market)
+    assert [f.bar for f in base.fills if f.rule == "stop"] == [4]
+    # A baseline-stop bar shows nothing: perturbing only bar 4 leaves its gap exit in place.
+    gap_only = bt(market.with_values({("bar", "AAA", "close", 4): 90.7}))
+    assert [f for f in gap_only.fills if f.bar == 4] == [f for f in base.fills if f.bar == 4]
+    res = _by_name(run_probes(bt, market, base, r=64, seed=0))["F-samebar"]
+    assert res.verdict == "FAIL" and res.first_bar == 8, res.detail
+
+
+def test_samebar_c_is_live_only_when_there_is_a_fill_to_compare() -> None:
+    """An equity mark that moves with the close says nothing about stop or close fills."""
+    market = fixture_gbm()
+    bt = make_backtest(ZMeanReversion(), ExecutionConfig())  # open fills only
+    res = _by_name(run_probes(bt, market, bt(market), r=8, seed=0))["F-samebar"]
+    assert res.verdict == "PASS" and res.live > 0
+    assert "c " not in res.detail, res.detail

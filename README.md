@@ -1,38 +1,50 @@
 # backtest-forensics
 
-**Most backtesting libraries run your backtest. This one cross-examines it.**
+**A trading backtest can lie. This tool cross-examines it, and then proves that its own checks work.**
 
-![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
+![CI](https://github.com/Ndhakeph/backtest-forensics/actions/workflows/ci.yml/badge.svg)
+![Python 3.10 to 3.12](https://img.shields.io/badge/python-3.10%20to%203.12-blue)
 ![Core: stdlib only](https://img.shields.io/badge/core-stdlib%20only-informational)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
+A backtest replays a trading strategy on past prices to show what it would have earned.
+Small bugs make the result look far better than it was: reading a price before it was
+printed, skipping fees, crediting a dividend twice. The code runs, the chart goes up, and
+nobody notices.
+
+You hand this tool a backtest as a function. It changes data the strategy should not have
+seen yet and watches whether past trades move. It rebuilds the cash, fees, dividends and
+metrics from the market's own data. Then it writes a report: PASS, FAIL or NO-EVIDENCE,
+with the reason. It is meant for whoever has to decide if a backtest can be believed, such
+as an engineering or risk team at a broker or an algo platform.
+
 ![Why a naive backtest reported Sharpe 1.01 when the audited one earns 0.50](reports/case-study/waterfall.svg)
 
-*A naive RSI backtest on eight NSE large caps (2010 to 2025) reports a Sharpe of 1.01.
-The audited version of the same strategy earns 0.50. The chart splits the gap across six
-defects by exact Shapley values. The certifier flags the split-adjustment leak (T5) as a
-real look-ahead, yet the leak is worth exactly 0.000 here; the money is lost to fees
-(COSTS) and the headline to a 365-day year (M1). Detection and magnitude are different
-questions, and this project answers both.*
+*Real data: an RSI strategy on eight NSE large caps, 2010 to 2025. The naive backtest reports
+a Sharpe ratio (return per unit of risk) of 1.01. Audited, the same strategy earns 0.50. The
+chart splits the gap across six planted bugs. Half of it is one bug, counting 365 trading
+days in a year (M1); most of the rest is missing fees (COSTS).*
 
 ## The 30-second result
 
-| Question | Answer | Command |
+| Question | Answer | Evidence |
 |---|---|---|
-| Does the certifier catch planted defects? | 23 of 23, each through the probe it was expected to fail | `btf mutants` |
-| ...including defects it was not built around? | 5 of 5 found by an independent reviewer, added as R1 to R5 | `btf mutants` |
-| Does it cry wolf? | 0 false alarms on 9 controls and equivalents | `btf mutants` |
-| How much does the common open-source check catch? | 4 of 23 (bar-indexed future corruption), nothing on its own | `btf mutants` |
-| Did the case study's best strategy have an edge? | No evidence after costs: DSR 0.65 at 15 declared trials | `btf casestudy` |
+| Does it catch the bugs it was built for? | 27 of 27 planted bugs, each through the check that should catch it | `btf mutants` |
+| Does it catch bugs written by someone else, unseen? | **11 of 15** on a blind test. The misses are now fixed or documented | [blind test](reports/blind-test/README.md) |
+| Does it accuse honest backtests? | 0 of 11 in the catalogue, 0 of 7 in the blind test, 0 of 132 in the stress test | [stress test](reports/stress.md) |
+| How much does the usual look-ahead check catch alone? | 4 of the 27, and 4 of the 14 that use information too early | `btf mutants` |
+| Did the case study's best strategy have an edge? | No evidence of one after costs: Deflated Sharpe 0.65, threshold 0.95 | [case study](reports/case-study/report.md) |
 
-All rows hold on seeds 0 to 14 at 32 samples per probe.
+The blind number is the one to quote for detection. The 27 of 27 is a regression suite: nine
+of those bugs got past an earlier version and are caught because I then fixed it.
 
-Why this matters in India now: SEBI's retail algo-trading framework
-(SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013, applicable to all brokers from 1 Apr 2026)
-requires exchange approval per algo and a research report from registered providers, and
-SEBI's Past Risk and Return Verification Agency (live since May 2026) verifies live track
-records only. Backtests sit outside both. This tool satisfies no regulation and claims
-none; it makes a backtest's claims checkable.
+**Words used below.** A *fill* is one simulated trade. *Look-ahead* means using information
+before it existed. *Sharpe ratio* is return per unit of risk. *Deflated Sharpe Ratio* (DSR) is
+the probability that the true Sharpe beats what the best of that many unskilled strategies
+would show by luck.
+*Shapley values* split a total fairly between causes that interact. Codes such as T5 or
+L2-fees name one planted bug or one check; [docs/methodology.md](docs/methodology.md)
+explains them all.
 
 ## The one rule
 
@@ -61,13 +73,37 @@ uv run btf certify btforensics.examples:same_open_leak --market fixture_gbm --ou
 
 The leak passes F-future (the common check) and fails F-samebar (the fill-time rule).
 
+## Check your own backtest
+
+Wrap your engine in one function that takes a `Market` and returns a `RunRecord`: the
+decisions, the fills, the daily ledger and the metrics you report.
+
+```python
+# mybacktest.py
+from btforensics.data import Market
+from btforensics.engine import RunRecord
+
+def run(market: Market) -> RunRecord:
+    ...  # call your engine on `market`, then copy its output into the record
+```
+
+```bash
+uv run btf certify mybacktest:run --market fixture_gbm --costs nse-delivery --out out/mine
+```
+
+`--market` takes a synthetic fixture or your own data manifest. `--costs nse-delivery` also
+holds every fill to the dated NSE delivery charges. The command exits 1 on a FAIL, so it can
+gate a CI pipeline, and 2 if it could not reach a verdict. `ForeignEngine` in
+[scripts/stress.py](scripts/stress.py) is a worked example: a second engine, sharing no code
+with the one in this repo, written against the record format alone.
+
 ## What it does
 
 ```mermaid
 flowchart LR
     D["Raw prices, actions, rates<br/>each with a print time"] --> B["Your backtest<br/>Market to RunRecord"]
-    B --> C["Certifier: 5 probes,<br/>8 ledger and metric invariants"]
-    K["Mutant catalogue<br/>23 defects, 9 controls"] --> C
+    B --> C["Certifier: 5 probes,<br/>10 ledger and metric invariants"]
+    K["Mutant catalogue<br/>27 defects, 11 controls,<br/>3 blind spots"] --> C
     B --> F["Full factorial<br/>Shapley, two ways"]
     B --> S["PSR, DSR, PBO,<br/>bootstrap"]
     C --> R["btf certify report"]
@@ -76,30 +112,29 @@ flowchart LR
 ```
 
 1. **Is it causal?** Perturb what printed later; past decisions and fills must not move.
-   Check the ledger: cash conserved, equity equal to cash plus positions at the close,
-   fills inside the bar, costs debited, metrics recomputed independently.
-2. **Does the certifier work?** A mutant catalogue: every planted defect states the
-   verdict and the probe it must fail through, alongside clean controls, an equivalent
-   mutant and two blind spots it is expected to miss.
-3. **How much did each flaw inflate the result?** A full 2^k factorial over the defects,
-   every interaction term, and Shapley values computed by permutations and by Harsanyi
-   dividends that agree to 1e-9.
-4. **What survives honest statistics?** PSR and MinTRL, the Deflated Sharpe Ratio at a
-   pre-declared trial count, PBO by combinatorially symmetric cross-validation, and a
-   stationary bootstrap.
-5. **What can daily data not tell you?** When a bar touches both a stop and a target,
-   both orders are run and the result is reported as an interval.
+2. **Do the books balance, against outside facts?** Cash, positions and equity are replayed.
+   Dividends are recomputed from the market's own corporate actions, fees are held to a
+   dated schedule, declared slippage must be paid, and every fill must follow from a
+   declared decision. A record that is consistent with itself but false still fails.
+3. **Does the certifier work?** Each planted bug states the verdict and the exact checks it
+   must fail. Clean controls must pass, and three blind spots are listed because they do.
+4. **How much did each bug inflate the result?** Every on/off combination of the bugs is
+   run, and Shapley values split the gap fairly between them, computed by two methods that
+   agree to 1e-9.
+5. **What survives honest statistics?** The Deflated Sharpe Ratio at a trial count declared
+   in advance, the Probability of Backtest Overfitting, and a stationary bootstrap.
+6. **What can daily data not tell you?** When a bar touches both a stop and a target, both
+   orders are run and the result is an interval.
 
-`btf certify` writes a model-validation-style report for any `module:function`: an
-opinion, what was and was not testable, severity-graded findings, detection power with
-exact Clopper-Pearson intervals, a ledger reconciliation, and a reproducibility stamp.
+The report grades each finding by severity, lists what could not be tested, and says what a
+PASS can still miss at the sample size used.
 
 ## Quickstart (synthetic data, no network)
 
 ```bash
 git clone https://github.com/Ndhakeph/backtest-forensics && cd backtest-forensics && uv sync
 uv run btf certify btforensics.examples:same_open_leak --market fixture_gbm --out out/leak
-uv run btf mutants --r 32 --seed 0
+uv run btf mutants --r 32 --seed 0      # the whole catalogue, a few minutes
 ```
 
 ## Case study: eight NSE large caps, 2010 to 2025
@@ -114,59 +149,84 @@ configuration. The full report is [reports/case-study/report.md](reports/case-st
 | Selected variant | RSI(14) 30/60 | same |
 | Sharpe, as the backtest reports it | 1.01 | 0.50 |
 | Annualised log return | 0.180 | 0.140 |
-| Certificate | FAIL: F-future, L4-range, M-recompute | |
+| Certificate | FAIL: F-future, L2-fees, L4-range, M-recompute | PASS |
 
-- **Attribution of the 0.51 Sharpe gap:** M1 (a 365-day year) +0.26, COSTS (brokerage
-  only, no statutory charges) +0.18, X1 (gapped stops filled at the stop) +0.07.
-  T3, T5 and T6 are exactly 0. In money terms (log return) M1 is 0 too: it inflates the
+- **The certificate names the bugs.** The naive version fails four checks, and each one
+  points at a planted bug: L2-fees at the missing charges (COSTS), L4-range at stops filled
+  at a price the market jumped over (X1), M-recompute at the 365-day year (M1), and F-future
+  at the split adjustment (T5). The audited version passes all of them.
+- **What each bug was worth.** Of the 0.51 gap in Sharpe, M1 is +0.26, COSTS +0.18 and X1
+  +0.07. T3, T5 and T6 are exactly 0. In money (log return) M1 is 0 too: it inflates the
   headline and earns nothing.
-- **T5 is the interesting one.** Switching it off alone makes F-future pass (13 of 32
-  samples detect it; 0 of 32 without it). It is a genuine look-ahead, since the dividend
-  back-adjustment uses later closes, and it costs these strategies nothing, because every
-  signal here ignores a uniform price scale.
-- **Verdict: no evidence of edge after costs.** DSR 0.65 against a 0.95 threshold at the
-  15 declared trials; it stays below 0.95 under every sensitivity (effective trial counts
-  of 2.3 and 6.9, trial-Sharpe variance halved or doubled). PBO is low (0.05), so the
-  in-sample ranking did hold up out of sample; the winner just is not strong enough to
-  survive the multiple-testing correction. PSR(0) 0.98, MinTRL 10.7 years.
-- **Survivorship:** these are today's large caps, chosen with hindsight. Every return
-  above is biased upward.
+- **A real leak can be worth nothing.** T5 does read the future, since it adjusts old prices
+  using later closes. It changes no result here, because every signal in the grid ignores a
+  uniform price scale. Finding a bug and knowing what it cost are separate jobs.
+- **Verdict: no evidence of edge after costs.** I tried 15 variants, so the best one looks
+  good partly by luck. The Deflated Sharpe Ratio corrects for that and gives 0.65, against
+  the 0.95 I had set in advance. It stays below 0.95 under every sensitivity in the report.
+  The ranking of the variants did hold up out of sample (Probability of Backtest Overfitting
+  0.05); the winner is simply not strong enough.
+- **Survivorship:** these are today's large caps, chosen with hindsight. Every return above
+  is biased upward.
 
 ## How the certifier is itself tested
 
-Every row is a small change to the reference engine (usually one config field, sometimes
-a wrapper or a tiny strategy), with the verdict and the failing probes it must produce. All 34 rows match on seeds 0 to 14.
+Every catalogue row is a small change to the reference engine, with the verdict and the
+failing checks it must produce. All 41 rows match on seeds 0 to 14.
 
-| Family | Probes | Catches | Only it catches | Still caught without it |
+| Family | Checks | Catches | Only it catches | Still caught without it |
 |---|---|---|---|---|
-| Future-only (the common check) | F-future, F-truncate | 4/23 | 0 | 23/23 |
-| Fill-time rule | F-samebar, F-aux, F-actions | 12/23 | 6 | 17/23 |
-| Ledger and metric invariants | 8 invariants | 13/23 | 11 | 12/23 |
+| Future-only (the usual check) | F-future, F-truncate | 4/27 | 0 | 27/27 |
+| Fill-time rule | F-samebar, F-aux, F-actions | 12/27 | 6 | 21/27 |
+| Ledger and metric invariants | 10 invariants | 17/27 | 15 | 12/27 |
 
 - **Caught only by the fill-time rule:** T4 (same-open fill), X4 (same-close fill), X5
   (volume cap from the same bar), R1 (close fill sized by same-bar volume), R2 (a stop
   that peeks at the close), R5 (a leak on the first trading bar).
 - **Caught only by invariants:** L1 to L5 (ledger bugs), X1 and X3 (fills outside the
-  bar), M1 and M2 (metric bugs), R3 (a record that hides its decisions), R4 (equity
-  marked at the high).
-- **Survivors by design:** T7 reads data captured outside the Market it is given, which
-  the `Market -> RunRecord` contract exists to forbid; K1 is vendor-adjusted input, which
-  only the loader's split-jump check catches.
-- **Reviewer-found rows (R1 to R5).** An independent model reviewed the code and wrote
-  constructions it expected to slip through. Each was reproduced as a failing test before
-  any fix; the certifier now catches all five. The catalogue total is a census of
-  hand-built rows, so it carries no confidence interval; the per-probe detection rates,
-  which are over random draws, do.
+  bar), M1 and M2 (metric bugs), R3 and R6 (records that hide or fake their decisions), R4
+  (equity marked at the high), R7 (dividends doubled), R8 (slippage claimed, not paid), R9
+  (no fees).
+- **Survivors by design:** T7 reads data captured outside the Market it is given. K1 is
+  vendor-adjusted input, which only the loader's split-jump check catches. T8 withholds a
+  close order until the close suits it, which looks the same as a cash or volume limit.
+- **R1 to R9 got through first.** A Gemini model, asked to break the code, found R1 to R6.
+  R7 to R9 came from the blind test. Each became a failing test before it was fixed.
+
+**Blind test.** A separate AI session that had not worked on the certifier wrote 15 broken
+and 7 honest backtests, hashed the file, and only then scored it: 11 of 15 caught, no false
+alarm. Three misses showed real gaps: doubled dividends, unpaid slippage and missing fees.
+The fourth, a leak on month starts only, was missed by sampling luck. On that set the usual
+check found every timing leak that this tool found, so it is no evidence for the fill-time
+rule; the catalogue is.
+
+**Stress test.** `scripts/stress.py` runs 132 honest backtests (four strategies, five
+markets, five execution settings, several cost models and account sizes, and the second
+engine) and 18 broken ones outside the catalogue. No honest one fails, and 17 of 18 broken
+ones are caught. The one that passes leaks on 1 bar in 60, too rarely for 32 draws.
+
+## Why this matters in India now
+
+Under SEBI's retail algo framework (circular SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013,
+in force for all brokers from 1 April 2026) each algo offered through a broker needs the
+exchange's permission, and a provider of black-box algos must also register as a research
+analyst and keep a research report on each one. SEBI's Past Risk and Return Verification
+Agency, in regular service since May 2026, verifies returns from executed trades. As I read
+them, neither one tests a backtest. This tool satisfies no regulation, and its report is for
+internal review, not for advertising returns.
 
 ## Related work, and exactly how this differs
 
-The space filled up quickly in late 2026. Credit, by name:
+Look-ahead checkers are now common. Credit, by name:
 
 | Work | What it already does | What this adds |
 |---|---|---|
 | [freqtrade lookahead-analysis](https://www.freqtrade.io/en/stable/lookahead-analysis/) | Re-runs a strategy on truncated data and compares signals | Engine-level fills and ledger, field by field |
 | [manifoldbt](https://github.com/manifoldbt/manifoldbt) | Corrupts every bar after K; bit-identical equity before K | Cut by field print time within a bar; mutation-tested probe set |
 | Metrand ("Backtest audit", Oct 2026), [Rearview](https://rearview.page/docs/verification) | Cut and perturbation replays, planted engine mistakes, a second engine | Per-fill-rule forbidden fields; a published detection matrix |
+| [Monte-Neo](https://github.com/NeoZorK/Monte-Neo) | Truncation and perturbation probes, costs and delay from its own engine, a public suite of lying strategies and honest controls run on every build | Audits the fills and ledger your engine produced, instead of re-simulating positions |
+| [leakseed](https://github.com/h-a-forster/leakseed) | 184 pairs of leaky and clean scripts; scores seven static linters it did not write | Runtime checks, and defects in fills, costs and ledgers. Theirs is the stronger independent test design |
+| [AlphaAudit](https://github.com/Ashwin-aadi/Trivijaya-Quant-Research) | Audits machine-written strategies on Indian equities: static leak rules, statutory costs, DSR over a trial ledger | Black-box and engine-level, so it needs no access to the strategy's source |
 | Fonseca, [arXiv 2607.04958](https://arxiv.org/abs/2607.04958) | Look-ahead freedom as temporal non-interference; shows two-run detectors miss many leaks | An empirical, field-granular test that publishes what it misses |
 | AITT (Zenodo 10.5281/zenodo.22049284) | Perturbs the same-day close on toy position functions | Applied to a full engine, every post-fill field, close fills |
 | [backtest-bias-suite](https://github.com/Yuming-Yang/backtest-bias-suite) | Reference engine with 8 one-bug mutants | Equivalent and blind-spot rows, reviewer-found rows, measured per-probe power |
@@ -174,30 +234,37 @@ The space filled up quickly in late 2026. Credit, by name:
 | Moehle, Boyd and Ang, [arXiv 2102.05799](https://arxiv.org/abs/2102.05799) | Exact Shapley attribution over on/off investment-process features | Applied to backtest defects, with a Harsanyi cross-check |
 | skfolio, pypbo | PSR, DSR, PBO | Used, not claimed |
 
-The narrowed claim: a field-granular, fill-time-keyed certifier for a full engine; a
-probe set whose detection power is measured against a catalogue that includes
-equivalent, blind-spot and independently found defects; and attribution with
-interactions. Each is "not found in my search", never "does not exist".
+The narrowed claim: a black-box certifier for a full engine that keys its forbidden fields
+to each fill rule, checks fills, costs and corporate actions against outside facts, and
+publishes what it misses, including a blind test it did not ace. That is "not found in my
+search", never "does not exist". I read these projects; I have not run them side by side.
 
 ## Limitations
 
-- A PASS means no leak was found at the measured power, not that none exists. A leak on
-  one bar of thousands is found only as often as that bar is drawn; the report's
-  per-probe intervals say how strong the evidence is.
-- The certifier sees only what reaches it through `Market`. Data captured elsewhere (T7)
-  or adjusted before loading (K1) is outside its reach.
-- Fee totals are not reconciled line by line against the cost schedule.
+- A PASS means no leak was found at the measured power, not that none exists. At the
+  default 32 draws, a leak on 1% of bars escapes a given probe about 72% of the time. The
+  report prints this table; raise `--r` to shrink it.
+- Fee levels are checked only when you pass `--costs`, and the one schedule included is NSE
+  equity delivery. Without it, a backtest that charges nothing passes, and the report says
+  that fees were not checked.
+- The certifier sees only what reaches it through `Market`. Data captured elsewhere (T7) or
+  adjusted before loading (K1) is outside its reach, and so is a close order held back by
+  its own close (T8).
+- Your engine must be repeatable and able to write a `RunRecord`. A plain list of trades is
+  not enough yet.
 - Daily bars only: no auctions, circuit limits, queue position, partial fills or T+1
   settlement mechanics.
 - The case study uses a hindsight universe (survivorship) and a constant 6.5% risk-free
   rate (5% and 8% as sensitivity), not the T-bill series.
-- The mutant catalogue is hand-built plus five independently found rows; it is evidence
-  about these defects, not about defects in general.
+- The catalogue is hand-built. It is evidence about these bugs, not about bugs in general.
+  The blind set is small and now spent.
 
 ## Reproduce everything
 
 ```bash
-make check        # ruff, mypy --strict, 536 tests (98% coverage), provenance scan
+make check        # ruff, mypy --strict, 572 tests (98.6% coverage), provenance scan
+make mutants      # the 41-row catalogue
+make stress       # the honest and broken backtests outside it
 make reproduce    # refetch, verify SHA-256 against data/manifest.json, mutants, case study
 ```
 
@@ -209,22 +276,23 @@ all 10 files). The method behind every number is in
 ## What I learned
 
 - Detection and magnitude are different questions. The split-adjustment leak is real
-  and worth nothing here; the defects that moved the number were a fee model and a
-  calendar.
-- The reference engine is easier to write than the checker that keeps it honest. An
-  outside reviewer found five ways past my first certifier, and turning each into a
-  catalogue row taught me more than the 18 I had designed.
+  and worth nothing here; what moved the number was a fee model and a calendar.
+- The engine is easier to write than the checker that keeps it honest. Outsiders found nine
+  ways past mine, and the worst ones were not clever leaks. They were records that agreed
+  with themselves and were wrong.
+- A perfect score on your own test suite measures the suite. The blind test was the first
+  number I believed, and it was 11 of 15.
 - Vendor data needs its own checks: Yahoo's "unadjusted" prices are split-adjusted, and
   its index series silently misses 20 trading days the stocks have.
-- A pre-registration is cheap insurance. Writing the thresholds down first is what makes
-  "no evidence of edge" a result instead of a disappointment.
+- Writing the thresholds down first is what makes "no evidence of edge" a result instead of
+  a disappointment.
 
 ## How this was built
 
-I built this with AI tools: Claude Code as the orchestrator and reviewer, and Gemini
-(through Antigravity) for implementation and for an independent adversarial review. I
-kept the rule that every number in this README comes from a committed command, and every
-review finding had to fail a test before it was fixed.
+I built this with AI tools: Claude Code for orchestration, implementation and review, and
+Gemini (through Antigravity) for implementation and adversarial review. I kept two rules:
+every number in this README comes from a committed command or report, and every review
+finding had to fail a test before it was fixed.
 
 ## Not investment advice
 

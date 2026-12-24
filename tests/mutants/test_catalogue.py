@@ -1,4 +1,4 @@
-"""The catalogue: 34 rows, every expected probe is one the certifier emits."""
+"""The catalogue: 41 rows, every expected probe is one the certifier emits."""
 
 from __future__ import annotations
 
@@ -14,13 +14,13 @@ from btforensics.integrity import INVARIANTS, PROBES, certify, check_invariants
 from btforensics.mutants.catalogue import CATALOGUE, CapturedFrame, vendor_adjusted
 
 KNOWN = frozenset(PROBES) | frozenset(INVARIANTS)
-CONTROLS = {"E1", "B1", "C0a", "C0b", "C1", "C2", "C3", "C4", "C5"}
-REVIEWER_IDS = ("R1", "R2", "R3", "R4", "R5")
+CONTROLS = {"E1", "B1", "C0a", "C0b", "C1", "C2", "C3", "C4", "C5", "C6", "C7"}
+REVIEWER_IDS = ("R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9")
 
 
 def test_catalogue_ids_unique_and_probe_names_known() -> None:
     ids = [m.id for m in CATALOGUE]
-    assert len(ids) == len(set(ids)) == 34
+    assert len(ids) == len(set(ids)) == 41
     for m in CATALOGUE:
         assert m.expected_probes <= KNOWN, (m.id, m.expected_probes - KNOWN)
         assert m.why and m.title
@@ -30,16 +30,19 @@ def test_catalogue_ids_unique_and_probe_names_known() -> None:
             assert not m.expected_probes, m.id
 
 
-def test_twenty_three_planted_two_survivors_nine_controls() -> None:
+def test_twenty_seven_planted_three_survivors_eleven_controls() -> None:
     planted = [m.id for m in CATALOGUE if m.expected == "FAIL"]
-    assert len(planted) == 23
+    assert len(planted) == 27
     assert [m.id for m in CATALOGUE if m.reviewer_found] == list(REVIEWER_IDS)
-    assert [m.id for m in CATALOGUE if m.cls == "blind-spot"] == ["T7", "K1"]
+    assert [m.id for m in CATALOGUE if m.cls == "blind-spot"] == ["T7", "K1", "T8"]
     assert {m.id for m in CATALOGUE if m.cls in ("equivalent", "boundary", "control")} == CONTROLS
 
 
 def test_reviewer_rows_and_new_controls_are_appended_and_labelled() -> None:
-    assert [m.id for m in CATALOGUE[-7:]] == ["R1", "R2", "R3", "R4", "R5", "C4", "C5"]
+    assert [m.id for m in CATALOGUE[-14:]] == [
+        *("R1", "R2", "R3", "R4", "R5", "C4", "C5"),
+        *("R6", "R7", "R8", "R9", "C6", "C7", "T8"),
+    ]
     by_id = {m.id: m for m in CATALOGUE}
     want = {
         "R1": frozenset({"F-samebar"}),
@@ -47,14 +50,24 @@ def test_reviewer_rows_and_new_controls_are_appended_and_labelled() -> None:
         "R3": frozenset({"D-declared"}),
         "R4": frozenset({"L-equity"}),
         "R5": frozenset({"F-samebar"}),
+        "R6": frozenset({"D-declared"}),
+        "R7": frozenset({"L7-income"}),
+        "R8": frozenset({"L6-adverse"}),
+        "R9": frozenset({"L2-fees"}),
     }
+    blind_test = {"R7", "R8", "R9"}
     for mid, probes in want.items():
         m = by_id[mid]
         assert m.reviewer_found is True
-        assert "found by an independent reviewer (18 Dec 2026)" in m.why
+        source = (
+            "a blind test (24 Dec 2026)"
+            if mid in blind_test
+            else "an independent reviewer (18 Dec 2026)"
+        )
+        assert f"found by {source}" in m.why
         assert m.expected == "FAIL"
         assert m.expected_probes == probes
-    for cid in ("C4", "C5"):
+    for cid in ("C4", "C5", "C6", "C7"):
         m = by_id[cid]
         assert (m.cls, m.expected, m.reviewer_found) == ("control", "PASS", False)
 

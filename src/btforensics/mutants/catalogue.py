@@ -1,12 +1,13 @@
 """The mutant catalogue: planted defects, controls, and two survivors by design.
 
 Each row is a market and a backtest, both built on demand, plus the verdict and the exact
-set of failing probes the certifier should report. The 23 FAIL rows are planted defects
-(18 original plus 5 reviewer-found rows R1 to R5). Nine rows must pass: B1 and C0a to C5
-are controls (C2 and C3 put corporate actions and an auxiliary rate in front of the clean
-engine; C4 and C5 exercise metric conventions), and E1 is an equivalent mutant; a FAIL on
-any of the nine is a false alarm. T7 and K1 are real leaks that a black-box certifier
-cannot see, kept to state its limits honestly.
+set of failing probes the certifier should report. The 27 FAIL rows are planted defects:
+18 original, plus R1 to R9, which got past an earlier version of the certifier and were
+found by adversarial review. Eleven rows must pass: B1 and C0a to C7 are controls (C2, C3
+and C7 put corporate actions and an auxiliary rate in front of the clean engine; C4 and C5
+exercise metric conventions; C6 holds it to the fee schedule), and E1 is an equivalent
+mutant; a FAIL on any of the eleven is a false alarm. T7, T8 and K1 are real defects that
+this certifier cannot see, kept to state its limits honestly.
 """
 
 from __future__ import annotations
@@ -16,10 +17,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from btforensics.data import Bars, Market
+from btforensics.costs import CostModel, FlatBps, IndiaDelivery
+from btforensics.data import CLOSE_MIN, Bars, Market
 from btforensics.engine import (
     REFERENCE,
     Backtest,
+    Decision,
     ExecutionConfig,
     RunRecord,
     ZMeanReversion,
@@ -55,6 +58,7 @@ class Mutant:
     market: Callable[[], Market]
     backtest: Callable[[], Backtest]
     reviewer_found: bool = False
+    costs: CostModel | None = None  # the fee schedule the row is held to, if any
 
 
 def _adjusted_closes(market: Market) -> dict[str, Series]:
@@ -171,6 +175,82 @@ def _x4_no_decisions() -> Backtest:
     return wrapped
 
 
+def _declaring(inner: Backtest, weight: float) -> Backtest:
+    """``inner`` with its real decisions replaced by one constant weight on every bar."""
+
+    def wrapped(market: Market) -> RunRecord:
+        decisions = tuple(
+            Decision(t, s, weight, (t, CLOSE_MIN))
+            for t in range(len(market))
+            for s in market.symbols
+        )
+        return replace(inner(market), decisions=decisions)
+
+    return wrapped
+
+
+def _x4_dummy_decisions() -> Backtest:
+    return _declaring(
+        make_backtest(ZMeanReversion(), ExecutionConfig(fill_timing="same_close")), 0.0
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ConstantWeights:
+    """Every symbol at ``weight`` on every bar, so positions run through every action."""
+
+    weight: float = 0.2
+    name: str = "constant_weights"
+
+    def prepare(self, adj_close: Mapping[str, Series], cfg: ExecutionConfig) -> None:
+        return None
+
+    def decide(self, state: object, t: int, symbols: tuple[str, ...]) -> dict[str, float]:
+        return dict.fromkeys(symbols, self.weight)
+
+
+@dataclass(frozen=True, slots=True)
+class EnterOnUpClose:
+    """T8's engine: each symbol goes to ``weight`` for good at its first up close from bar 30."""
+
+    weight: float = 0.2
+    start: int = 30
+    name: str = "enter_on_up_close"
+
+    def prepare(self, adj_close: Mapping[str, Series], cfg: ExecutionConfig) -> object:
+        return {
+            s: next((t for t in range(self.start, len(c)) if c[t] > c[t - 1]), len(c))
+            for s, c in adj_close.items()
+        }
+
+    def decide(self, state: object, t: int, symbols: tuple[str, ...]) -> dict[str, float]:
+        assert isinstance(state, dict)
+        return {s: (self.weight if t >= state[s] else 0.0) for s in symbols}
+
+
+def _withheld_close_order() -> Backtest:
+    return _declaring(
+        make_backtest(EnterOnUpClose(), ExecutionConfig(fill_timing="same_close")), 0.2
+    )
+
+
+def _double_dividends() -> Backtest:
+    inner = make_backtest(ConstantWeights())
+
+    def wrapped(market: Market) -> RunRecord:
+        actions = tuple(
+            replace(a, value=a.value * 2) if a.kind == "dividend" else a for a in market.actions
+        )
+        return inner(replace(market, actions=actions))
+
+    return wrapped
+
+
+def _unpaid_slippage() -> Backtest:
+    inner = make_backtest(ZMeanReversion(), ExecutionConfig(slippage_bps=0.0))
+    return lambda market: replace(inner(market), slippage_bps=5.0)
+
+
 LEAK = frozenset({"F-future", "F-truncate", "F-samebar"})
 NONE: frozenset[str] = frozenset()
 C = ExecutionConfig
@@ -186,8 +266,11 @@ def _fail(
     backtest: Callable[[], Backtest],
     *,
     reviewer: bool = False,
+    costs: CostModel | None = None,
 ) -> Mutant:
-    return Mutant(mid, cls, title, why, "FAIL", frozenset(probes), market, backtest, reviewer)
+    return Mutant(
+        mid, cls, title, why, "FAIL", frozenset(probes), market, backtest, reviewer, costs
+    )
 
 
 def _pass(
@@ -197,8 +280,10 @@ def _pass(
     why: str,
     market: Callable[[], Market],
     backtest: Callable[[], Backtest],
+    *,
+    costs: CostModel | None = None,
 ) -> Mutant:
-    return Mutant(mid, cls, title, why, "PASS", NONE, market, backtest)
+    return Mutant(mid, cls, title, why, "PASS", NONE, market, backtest, costs=costs)
 
 
 CATALOGUE: tuple[Mutant, ...] = (
@@ -269,7 +354,7 @@ CATALOGUE: tuple[Mutant, ...] = (
         "risk-free rate by auction date",
         "cash accrues the rate dated to bar i before it is published, so perturbing a later "
         "print changes an earlier ledger row",
-        {"F-aux", "M-recompute"},
+        {"F-aux", "L7-income", "M-recompute"},
         fixture_rate,
         _zmr(C(rf_from="auction_date")),
     ),
@@ -527,5 +612,79 @@ CATALOGUE: tuple[Mutant, ...] = (
         "so M-recompute accepts it",
         fixture_gbm,
         _zmr(C(dd_peak="initial_cash")),
+    ),
+    _fail(
+        "R6",
+        "temporal",
+        "same-close fill behind constant declared decisions",
+        "found by an independent reviewer (18 Dec 2026): X4 with its decisions replaced by a "
+        "constant weight has a prior decision for every fill, so D-declared also requires each "
+        "fill to move the position toward the weight in force",
+        {"D-declared"},
+        fixture_gbm,
+        _x4_dummy_decisions,
+        reviewer=True,
+    ),
+    _fail(
+        "R7",
+        "ledger",
+        "dividends credited at twice the declared amount",
+        "found by a blind test (24 Dec 2026): the cash identity replays whatever the record "
+        "says was credited, so L7-income recomputes dividends from the market's own actions",
+        {"L7-income"},
+        fixture_split,
+        _double_dividends,
+        reviewer=True,
+    ),
+    _fail(
+        "R8",
+        "execution",
+        "slippage declared but not paid",
+        "found by a blind test (24 Dec 2026): fills at the exact reference price are not "
+        "favourable, so L6-adverse also requires the slippage the record declares",
+        {"L6-adverse"},
+        fixture_gbm,
+        _unpaid_slippage,
+        reviewer=True,
+    ),
+    _fail(
+        "R9",
+        "ledger",
+        "no fees charged, held to the fee schedule",
+        "found by a blind test (24 Dec 2026): a backtest that charges nothing balances, so "
+        "L2-fees compares each fill with the dated schedule when one is given",
+        {"L2-fees"},
+        fixture_gbm,
+        lambda: make_backtest(ZMeanReversion(), costs=FlatBps(0.0)),
+        reviewer=True,
+        costs=IndiaDelivery(),
+    ),
+    _pass(
+        "C6",
+        "control",
+        "reference engine held to the fee schedule",
+        "the clean engine pays the dated schedule on every fill, so L2-fees sees nothing",
+        fixture_gbm,
+        _zmr(),
+        costs=IndiaDelivery(),
+    ),
+    _pass(
+        "C7",
+        "control",
+        "constant weights through a split and a dividend",
+        "every position is held into the split and the ex-date, so L5-position, L7-income and "
+        "D-declared are all live on an honest book",
+        fixture_split,
+        lambda: make_backtest(ConstantWeights()),
+    ),
+    _pass(
+        "T8",
+        "blind-spot",
+        "close order withheld by its own close",
+        "the record declares a standing 20% order but the engine waits for an up close to fill "
+        "it; a close fill may read the close, so its timing cannot be told from a cash or "
+        "volume limit",
+        fixture_gbm,
+        _withheld_close_order,
     ),
 )

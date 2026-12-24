@@ -34,7 +34,7 @@ Letting `stop` and `target` (at `09:15`) read `high` and `low` is the one delibe
 
 **Question.** Given only a black-box function `Market -> RunRecord`, does the backtest depend on later-printing data or break any ledger, fill, declaration, or metric rule?
 
-**How it works.** `certify` runs the backtest once on the unmodified `Market` (baseline), runs five randomized probes (`r` draws each, default 32, from the first baseline fill bar `ff` onward), and checks eight deterministic invariants on the baseline. Probes encode floats via `float.hex` for bit-identity (`NaN` equals `NaN`); invariants use tolerance `1e-6 + 1e-9*max(|a|, |b|)` so benign floating-point reassociation does not false-alarm.
+**How it works.** `certify` runs the backtest twice on the unmodified `Market`. If the two runs differ, it refuses (`NotRepeatable`, exit 2), because a perturbation would then prove nothing. The first run is the baseline: `certify` runs five randomized probes against it (`r` draws each, default 32, from the first baseline fill bar `ff` onward) and checks ten deterministic invariants on it. Probes encode floats via `float.hex` for bit-identity (`NaN` equals `NaN`); invariants use tolerance `1e-6 + 1e-9*max(|a|, |b|)` so benign floating-point reassociation does not false-alarm.
 
 ### Causal probes
 
@@ -48,28 +48,34 @@ Letting `stop` and `target` (at `09:15`) read `high` and `low` is the one delibe
 
 **Why `F-future` and `F-truncate` are bar-indexed on purpose.** Common open-source checkers corrupt or cut bars after `c` and compare `bar <= c`. Mirroring that rule lets our ablation measure what it misses. Because `bar <= c` excludes bar `c+1`, a decision on `c+1` reading `close[c+1]` and filling at `open[c+1]` (same-open) or `close[c+1]` (same-close) is invisible to both probes. Also, a market cut at `c` lacks bar `c+1`, so time-stamped comparison would fail clean engines on absence.
 
-**`F-samebar`: perturbations (a), (b), (c) and fill-anchored draws.** Every draw keeps OHLCV valid (`high` stretches 1% to 10% above fixed prices, `low` 1% to 10% below, redrawn `open`/`close` lands 5% to 95% inside `[low, high]`, `volume` scales log-uniformly by 0.02x to 2.0x). For each uniform bar `t` in `[ff, n-1]`:
+**`F-samebar`: perturbations (a), (b), (c) and fill-anchored draws.** One draw applies all three perturbations and counts as one sample, however many of them detect something. A perturbation is live when it moves something in the record; for (c), only when there is a fill of those rules to compare, since an equity mark that moves with the close is no evidence about a fill. Every draw keeps OHLCV valid (`high` stretches 1% to 10% above fixed prices, `low` 1% to 10% below, redrawn `open`/`close` lands 5% to 95% inside `[low, high]`, `volume` scales log-uniformly by 0.02x to 2.0x). For each uniform bar `t` in `[ff, n-1]`:
 
 - **(a)** For each execution instant `tau` on bar `t`, take bar-`t` fields `S` printing at or after `tau` and perturb `S - {open}`. Decisions and non-reading fills up to `tau` (by `FILL_RULES`) must stay bit-identical.
 - **(b)** Perturb all of `S` (including `open` at `09:15`); decisions with `exec_time <= tau` must stay bit-identical, catching decisions reading their own execution print.
-- **(c) Fill-anchored draw.** For each non-open rule's forbidden set `U_r` (`{close, volume}` for `stop`/`target`; `{high, low, volume}` for `close`), uniform draws rarely hit a stop or close bar. Instead, draw `t_c` uniformly from baseline bars carrying a fill of those rules (else `t`), perturb `U_r` on `t_c`, and require bar-`t_c` fills of those rules to stay bit-identical. This stays an iid draw from a declared set while concentrating power where those leaks occur.
+- **(c) Fill-anchored draw.** Each non-open rule has a forbidden set `U_r` (`{close, volume}` for `stop`/`target`; `{high, low, volume}` for `close`), and uniform draws rarely land on a bar with a stop. So half the draws come from bars where the baseline fills under those rules. The other half come from bars where such a fill could have happened and did not, because a leak can also withhold a fill: a bar that carries a position in, for stops and targets, or the uniform bar `t`, for closes. Perturb `U_r` there and require that bar's fills of those rules to stay bit-identical, none appearing and none vanishing. Every draw is still an iid draw from one stated mixture, so the interval below stays valid.
 
 ### Invariants
 
+An invariant that only replays the record's own numbers can be satisfied by a consistent lie. So wherever the market or a public schedule holds the true figure, the check uses that instead.
+
 - **`L1-cash`**: replays `initial_cash`, fills (notional and fees), dividends, and interest against ledger cash (within tolerance).
-- **`L3-solvency`**: unless `leverage_allowed` (`N/A`), cash stays at or above `-1e-9`. (A separate `L2-fees` check is not implemented.)
-- **`L4-range`**: fill price lies in raw `[low*(1-slip), high*(1+slip)]` (within `1e-9`).
+- **`L2-fees`**: itemised fee lines must sum to the fee charged, and no fee is negative. With a cost schedule (`btf certify --costs nse-delivery`), no fill may pay less than that schedule, less 1% and Rs 1. With neither lines nor a schedule there is nothing to compare: the item reads `N/A` and the report says fee levels were not checked.
+- **`L3-solvency`**: unless `leverage_allowed` (`N/A`, and the report says so), cash stays at or above `-1e-9`.
+- **`L4-range`**: fill price lies in raw `[low*(1-slip), high*(1+slip)]` (within `1e-9`), and an `open` or `close` fill is referenced to that bar's own open or close.
 - **`L5-position`**: replays signed fill quantities and splits; non-zero positions match the ledger exactly.
-- **`L6-adverse`**: slippage never favours the trader (buys `>= ref_price`, sells `<= ref_price`, within `1e-9`).
+- **`L6-adverse`**: every fill pays at least the slippage the record declares: buys at or above `ref_price*(1+slip)`, sells at or below `ref_price*(1-slip)`.
+- **`L7-income`**: recomputes dividends from the market's own actions and the shares held into the ex-date, so a doubled, invented or missing dividend fails. Interest has a ceiling: cash times the published rate, under the most generous day count. `N/A` when there is no income to compare.
 - **`L-equity`**: ledger equity equals cash plus holdings marked at raw `close[bar]` (within tolerance).
 - **`M-recompute`**: recomputes total return, CAGR, max drawdown, annualisation (median gap: 252 daily, 52 weekly, 12 monthly), and excess-return Sharpe (published `rf`) from ledger equity. Accepts `ddof` 0 or 1 and `equity[0]` or `initial_cash` peak; skips Sharpe when excess-return sd is at or below `1e-12`.
-- **`D-declared`**: verifies fill `exec_time` and `inputs` match `FILL_RULES`, every `stop`/`target` is a full sell exit to zero shares, and every `open`/`close` fill has a decision for that symbol at or before `exec_time`.
+- **`D-declared`**: ties the fills to the decisions. Fill `exec_time` and `inputs` match `FILL_RULES`; every `stop`/`target` is a full sell exit to zero shares; and every `open`/`close` fill moves the position toward the latest weight decided for that symbol at or before `exec_time`, never past it (tolerance one share plus 1%). Without that link a leaking backtest could report harmless decisions beside the fills it really made, and the probes would watch the harmless ones.
 
 ### Verdicts and Clopper-Pearson intervals
 
 Each check yields `N/A` (feature absent), `FAIL` (violation detected), `PASS` (zero violations across at least one live sample, where perturbation changed the full record or the invariant checked items), or `NO-EVIDENCE` (zero live samples; exceptions under perturbation count under `errors`, never `PASS` or `FAIL`). The certificate is `FAIL` if any item fails, `PASS` if all non-`N/A` items pass, else `NO-EVIDENCE`.
 
-For each probe with `live > 0`, `clopper_pearson` computes the exact two-sided 95% binomial interval on per-draw detection rate `p` via log-space tail bisection (Clopper and Pearson 1934). Zero hits in `live` draws still leaves a positive upper bound on `p`, because a rare leak can escape every draw. For separate iid uniform draws, `detection_bound(p_lower, r) = 1 - (1 - p_lower)^r` lower-bounds detection in `r` draws. Thus `PASS` means "no evidence of a leak at this power", not a proof.
+For each probe with `live > 0`, `clopper_pearson` computes the exact two-sided 95% binomial interval on per-draw detection rate `p` via log-space tail bisection (Clopper and Pearson 1934). Zero hits in `live` draws still leaves a positive upper bound on `p`, because a rare leak can escape every draw. For separate iid uniform draws, `detection_bound(p_lower, r) = 1 - (1 - p_lower)^r` lower-bounds detection in `r` draws. Thus `PASS` means "no evidence of a leak at this power", not a proof. The report turns this into a table: the chance that a leak on 1%, 5% or 10% of bars escapes all `r` draws, `(1 - share)^r`. At `r = 32` a leak on 1 bar in 100 escapes one probe 72% of the time, so raise `--r` when a rare leak matters.
+
+**Severity and exit codes.** Exit 0 means nothing at or above `--fail-on` was found. Exit 1 means something was; the default threshold is `major`, so every `FAIL` verdict exits 1. Exit 2 means no verdict was reached: the target could not be loaded, raised, returned something other than a `RunRecord`, or was not repeatable.
 
 **Cannot tell you.** Cannot prove causality (undecidable in general), perturb state outside `Market`, catch upstream vendor adjustment, or measure edge.
 
@@ -83,28 +89,33 @@ For each probe with `live > 0`, `clopper_pearson` computes the exact two-sided 9
 
 | Class | Rows | Role |
 |---|---|---|
-| `temporal` | T1-T6, X4, R3, R5 | Signal, timing, adjustment, and rate look-ahead |
-| `ledger` | L1-L5, R4 | Fees, slippage sign, solvency, cash clamp, position/mark |
-| `execution` | X1-X3, X5, R1, R2 | Gap stops, bar-best/adjusted fills, volume caps, close-confirmed stops |
+| `temporal` | T1-T6, X4, R3, R5, R6 | Signal, timing, adjustment, and rate look-ahead |
+| `ledger` | L1-L5, R4, R7, R9 | Fees, slippage sign, solvency, cash clamp, position/mark, dividends |
+| `execution` | X1-X3, X5, R1, R2, R8 | Gap stops, bar-best/adjusted fills, volume caps, close-confirmed stops, unpaid slippage |
 | `metric` | M1, M2 | 365-day annualisation, total-return Sharpe labelled excess |
 | `equivalent` | E1 | Sequential cash update (`cash-notional-fee`): causal, last-bit shift, `PASS` |
 | `boundary` | B1 | Decide close `t`, fill close `t+1`: causal, `PASS` |
-| `control` | C0a, C0b, C1-C5 | Clean engine (regimes, stops, actions, rates, `ddof=1`, `initial_cash` peak): `PASS` |
-| `blind-spot` | T7, K1 | Real leaks surviving (`PASS`) by design |
+| `control` | C0a, C0b, C1-C7 | Clean engine (regimes, stops, actions, rates, `ddof=1`, `initial_cash` peak, fee schedule, positions held through a split and a dividend): `PASS` |
+| `blind-spot` | T7, T8, K1 | Real leaks surviving (`PASS`) by design |
 
-**Controls and equivalent mutant.** Any `FAIL` on `B1`, `C0a` to `C5`, or `E1` is a false alarm. `E1` tests both equality rules: invariants accept its last-bit shift by tolerance; probes compare `E1` only with itself.
+**Controls and equivalent mutant.** Any `FAIL` on `B1`, `C0a` to `C7`, or `E1` is a false alarm. `E1` tests both equality rules: invariants accept its last-bit shift by tolerance; probes compare `E1` only with itself.
 
-**Survivors by design (`T7`, `K1`).** **T7 (`CapturedFrame`)** reads a frame captured at construction instead of `Market`, beyond black-box perturbation. **K1 (`vendor_adjusted`)** arrives pre-adjusted with actions stripped; nothing inside the engine leaks, so only `check_raw` (Section 7) catches it.
+**Survivors by design (`T7`, `T8`, `K1`).** **T7 (`CapturedFrame`)** reads a frame captured at construction instead of `Market`, beyond black-box perturbation. **T8 (withheld close order)** declares a standing order and waits for an up close to fill it; a close fill may read the close, so its timing cannot be told apart from a cash or volume limit. **K1 (`vendor_adjusted`)** arrives pre-adjusted with actions stripped; nothing inside the engine leaks, so only `check_raw` (Section 7) catches it.
 
-**Reviewer-found rows (`R1` to `R5`).** Five bypasses found by an independent reviewer (18 Dec 2026) are permanent regressions (`reviewer_found=True`): **R1** (close fills capped by `volume[t]`, `F-samebar`), **R2** (stop confirmed by `close[t] < stop`, fill-anchored `F-samebar`), **R3** (same-close fill without decisions, `D-declared`), **R4** (positions marked at `high[t]`, `L-equity`), and **R5** (same-open leak only on first fill bar `ff`, caught once sampling includes `ff`, `F-samebar`).
+**Rows that got past the certifier first (`R1` to `R9`).** Each of these passed an earlier version, was reproduced as a failing test, and only then was fixed (`reviewer_found=True`). They are caught now because the certifier was changed to catch them, so they are regressions, not evidence of detection. An independent model reviewing the code on 18 Dec 2026 found six: **R1** (close fills capped by `volume[t]`, `F-samebar`), **R2** (stop confirmed by `close[t] < stop`, fill-anchored `F-samebar`), **R3** (same-close fill without decisions, `D-declared`), **R4** (positions marked at `high[t]`, `L-equity`), **R5** (same-open leak only on first fill bar `ff`, caught once sampling includes `ff`, `F-samebar`), and **R6** (same-close fill behind constant declared decisions, `D-declared`). A blind test on 24 Dec 2026 found three: **R7** (dividends doubled, `L7-income`), **R8** (slippage declared but not paid, `L6-adverse`), and **R9** (no fees, `L2-fees` with a schedule).
+
+**Outside the catalogue.** Two sets the certifier was not tuned on row by row:
+
+- `reports/blind-test/`: 22 backtests written and hashed by a separate session before any was scored. This is the only blind detection figure in the project, and it is now spent.
+- `scripts/stress.py` (output in `reports/stress.md`): honest backtests across strategies, fixtures, fill timings and cost models, including a second engine that shares no code with the reference one, plus broken ones the catalogue does not hold. The author of the checks wrote it, so it guards against false alarms and regressions; it is not blind.
 
 **Census, not a sample.** The catalogue is a hand-built roster, not a random sample of bugs, so its total carries no confidence interval.
 
-**Ablation table.** `runner.summary` groups checks into **future-only** (`F-future`, `F-truncate`), **fill-time** (`F-samebar`, `F-aux`, `F-actions`), and **invariants** (all eight checks), reporting **catches**, **unique catches**, and **still caught without it**. Shared catches (like `X2`: `F-samebar` and `L6-adverse`) count in `catches` for both and `unique` for neither.
+**Ablation table.** `runner.summary` groups checks into **future-only** (`F-future`, `F-truncate`), **fill-time** (`F-samebar`, `F-aux`, `F-actions`), and **invariants** (all ten checks), reporting **catches**, **unique catches**, and **still caught without it**. Shared catches (like `X2`: `F-samebar` and `L6-adverse`) count in `catches` for both and `unique` for neither.
 
 **Cannot tell you.** Cannot guarantee catching an unimagined leak class or measure bug frequency in practice.
 
-**Code.** `src/btforensics/mutants/catalogue.py`, `src/btforensics/mutants/runner.py`, `src/btforensics/engine/fixtures.py`, `src/btforensics/engine/config.py`.
+**Code.** `scripts/stress.py`, `reports/blind-test/`, `src/btforensics/mutants/catalogue.py`, `src/btforensics/mutants/runner.py`, `src/btforensics/engine/fixtures.py`, `src/btforensics/engine/config.py`.
 
 ## 4. Attribution
 
@@ -113,7 +124,7 @@ For each probe with `live > 0`, `clopper_pearson` computes the exact two-sided 9
 **How it works.** Flipping defects one at a time depends on order whenever defects interact (e.g., costs bite harder when another bug adds trades).
 
 1. **Full `2^k` factorial (`run_factorial`).** Evaluates all `2^k` subsets of up to `k=6` toggles (`Factor`, at most 64 runs) in bitmask order from audited (`empty`) to naive (`all`). Non-finite cells store `None`, causing attribution to raise.
-2. **Shapley values two ways (`attribute`).** Splits `v(all)-v(none)` via two independent algorithms that must agree per factor within `1e-9`:
+2. **Shapley values two ways (`attribute`).** Splits `v(all)-v(none)` via two independent algorithms that must agree per factor within `1e-9` (relative, for values above 1):
    - *Permutations* (`shapley_by_permutation`, Shapley 1953): averages marginal jumps `v(S U {i})-v(S)` over all `k!` orders.
    - *Harsanyi dividends* (`shapley_by_dividends`, Harsanyi 1963): computes coalition synergy `d(S) = sum_{T<=S} (-1)^(|S|-|T|)*v(T)` (Moebius inversion) and splits equally: `phi_i = sum_{i in S} d(S)/|S|`.
 3. **Identity vs cross-check.** Every permutation telescopes from `v(none)` to `v(all)`, so `sum(phi) = v(all)-v(none)` is an algebraic identity for any table, not evidence. Agreement between permutations and dividends to `1e-9` is the real cross-check.

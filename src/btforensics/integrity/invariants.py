@@ -4,41 +4,54 @@ Each check rebuilds something the record reports from the record's own flows (an
 market's raw bars), then compares. Tolerance: |a - b| <= 1e-6 + 1e-9 * max(|a|, |b|).
 
 - L1-cash: cash at every row equals initial cash plus fills, dividends and interest.
+- L2-fees: itemised fee lines sum to the fee charged and, when a cost schedule is given, no
+  fill pays less than that schedule.
 - L3-solvency: cash never goes below zero unless the record allows leverage.
-- L4-range: every fill price lies inside its raw bar, widened by the slippage.
+- L4-range: every fill price lies inside its raw bar, widened by the slippage, and an open
+  or close fill is referenced to that bar's own open or close.
 - L5-position: positions equal the cumulative signed fill quantity, splits applied.
-- L6-adverse: slippage never favours the trader.
+- L6-adverse: every fill pays at least the slippage the record declares.
+- L7-income: dividends credited equal shares held times the declared amount, and interest
+  never exceeds cash times the published rate.
 - L-equity: equity at every row equals cash plus positions marked at close[bar].
 - M-recompute: reported metrics match a recomputation from ledger equity with the true
   annualisation factor and the published risk-free rate (accepting ddof 0 or 1 for Sharpe
   and equity[0] or initial_cash as the starting drawdown peak, which are conventions, not
   defects).
 - D-declared: every fill declares the execution instant and inputs that the certifier's
-  own ``FILL_RULES`` table gives its rule, and every open or close fill is backed by a
-  decision for that symbol at or before the fill's execution time.
+  own ``FILL_RULES`` table gives its rule, and every open or close fill moves the position
+  toward the latest weight decided for that symbol, never past it. Without that link a
+  leaking backtest could report harmless decisions next to the fills it really made.
 
-An invariant with nothing to check is NO-EVIDENCE.
+An invariant with nothing to check is NO-EVIDENCE, except L2-fees and L7-income, which are
+N/A when the record gives them nothing to compare.
 """
 
 from __future__ import annotations
 
 import math
 import statistics
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import date
+from decimal import Decimal
 from itertools import accumulate, pairwise
+from typing import Literal
 
-from btforensics.data import CLOSE_MIN, Instant, Market
-from btforensics.engine.record import METRIC_KEYS, RunRecord
+from btforensics.costs import CostModel
+from btforensics.data import CLOSE_MIN, Market
+from btforensics.engine.record import METRIC_KEYS, Decision, Fill, RunRecord
 from btforensics.integrity.probes import FILL_RULES, ProbeResult, probe_result
 
 INVARIANTS = (
     "L1-cash",
+    "L2-fees",
     "L3-solvency",
     "L4-range",
     "L5-position",
     "L6-adverse",
+    "L7-income",
     "L-equity",
     "M-recompute",
     "D-declared",
@@ -46,6 +59,10 @@ INVARIANTS = (
 ABS_TOL, REL_TOL = 1e-6, 1e-9
 PRICE_EPS = 1e-9
 SOLVENCY_EPS = 1e-9
+PRICE_REL = 1e-9
+FEE_ABS, FEE_REL = 1.0, 0.01  # rupees and share by which a fee may sit under the schedule
+TARGET_ABS, TARGET_REL = 1.0, 0.01  # shares and share by which a fill may pass its target
+DAY_COUNT = 360.0  # the most generous simple-interest convention, for the L7-income ceiling
 SD_FLOOR = 1e-12  # per-bar sd of excess returns below which Sharpe is rounding noise
 
 
@@ -95,6 +112,43 @@ def _cash(rec: RunRecord) -> ProbeResult:
     return _summary("L1-cash", len(rec.ledger), bad, detail)
 
 
+def _fees(rec: RunRecord, market: Market, costs: CostModel | None) -> ProbeResult:
+    """Fee lines add up; against ``costs``, no fill pays less than the schedule asks.
+
+    Paying more than the schedule is fine (a broker may charge more), so this is one-sided.
+    Without a schedule the check covers arithmetic only and says so.
+    """
+    detail = ""
+    bad: list[int] = []
+    checked = 0
+    for f in rec.fills:
+        problem = ""
+        if f.fees:
+            lines = float(sum((x.amount for x in f.fees), start=Decimal(0)))
+            if not _close(lines, f.fee_total):
+                problem = f"lines sum to {lines!r}, charged {f.fee_total!r}"
+        if not f.fee_total >= 0:
+            problem = f"fee {f.fee_total!r} is negative or not a number"
+        if costs is not None and not problem and 0 <= f.bar < len(market):
+            side: Literal["buy", "sell"] = "buy" if f.side == 1 else "sell"
+            due = costs.fees(market.dates[f.bar], side, f.qty * f.price)
+            want = float(sum((x.amount for x in due), start=Decimal(0)))
+            if f.fee_total < want * (1.0 - FEE_REL) - FEE_ABS:
+                problem = f"charged {f.fee_total:.2f}, the schedule asks {want:.2f}"
+        if f.fees or costs is not None or problem:
+            checked += 1
+        if problem:
+            if not bad:
+                detail = f"{f.symbol} bar {f.bar}: {problem}"
+            bad.append(f.bar)
+    if not checked:
+        why = "no itemised fees and no cost schedule given: fees not verified"
+        return probe_result("L2-fees", 0, 0, 0, 0, None, why, True)
+    if costs is None and not bad:
+        detail = "arithmetic only, no cost schedule given: fee levels not verified"
+    return _summary("L2-fees", checked, bad, detail)
+
+
 def _solvency(rec: RunRecord) -> ProbeResult:
     if rec.leverage_allowed:
         return probe_result("L3-solvency", 0, 0, 0, 0, None, "leverage allowed", True)
@@ -112,22 +166,51 @@ def _range(rec: RunRecord, market: Market) -> ProbeResult:
             bars = market.bars_of(f.symbol)
             lo = bars.low[f.bar] * (1.0 - bps) - PRICE_EPS
             hi = bars.high[f.bar] * (1.0 + bps) + PRICE_EPS
-            ok = lo <= f.price <= hi
+            problem = "" if lo <= f.price <= hi else f"at {f.price!r} outside [{lo!r}, {hi!r}]"
+            if not problem and f.rule in ("open", "close"):
+                printed = bars.open[f.bar] if f.rule == "open" else bars.close[f.bar]
+                if not math.isclose(f.ref_price, printed, rel_tol=PRICE_REL):
+                    problem = f"referenced to {f.ref_price!r}, the {f.rule} printed {printed!r}"
         else:
-            lo = hi = math.nan
-            ok = False
-        if not ok:
+            problem = "is outside the market"
+        if problem:
             if not bad:
-                detail = f"{f.symbol} bar {f.bar} {f.rule} at {f.price!r} outside [{lo!r}, {hi!r}]"
+                detail = f"{f.symbol} bar {f.bar} {f.rule} {problem}"
             bad.append(f.bar)
     return _summary("L4-range", len(rec.fills), bad, detail)
 
 
-def _position(rec: RunRecord, market: Market) -> ProbeResult:
+def _splits(market: Market) -> defaultdict[int, list[tuple[str, float]]]:
     splits: defaultdict[int, list[tuple[str, float]]] = defaultdict(list)
     for a in market.actions:
         if a.kind == "split":
             splits[a.ex_index].append((a.symbol, a.value))
+    return splits
+
+
+def _split(qty: int, ratio: float) -> int:
+    """Shares after a split, fractions dropped; a ratio that makes no sense changes nothing."""
+    if qty and ratio > 0 and math.isfinite(qty * ratio):
+        return math.floor(qty * ratio)
+    return qty
+
+
+def _opening_books(rec: RunRecord, market: Market) -> dict[int, dict[str, int]]:
+    """Positions each ledger bar opens with: the previous row's, after splits going ex."""
+    splits = _splits(market)
+    out: dict[int, dict[str, int]] = {}
+    held: dict[str, int] = {}
+    for row in sorted(rec.ledger, key=lambda r: r.bar):
+        for sym, ratio in splits.get(row.bar, ()):
+            if sym in held:
+                held[sym] = _split(held[sym], ratio)
+        out[row.bar] = held
+        held = dict(row.positions)
+    return out
+
+
+def _position(rec: RunRecord, market: Market) -> ProbeResult:
+    splits = _splits(market)
     fills: defaultdict[int, list[tuple[str, int]]] = defaultdict(list)
     for f in rec.fills:
         fills[f.bar].append((f.symbol, f.side * f.qty))
@@ -137,8 +220,8 @@ def _position(rec: RunRecord, market: Market) -> ProbeResult:
     for row in sorted(rec.ledger, key=lambda r: r.bar):
         for bar in range(done + 1, row.bar + 1):
             for sym, ratio in splits.get(bar, ()):
-                if held.get(sym, 0) and ratio > 0 and math.isfinite(held[sym] * ratio):
-                    held[sym] = math.floor(held[sym] * ratio)
+                if sym in held:
+                    held[sym] = _split(held[sym], ratio)
             for sym, qty in fills.get(bar, ()):
                 held[sym] = held.get(sym, 0) + qty
         done = row.bar
@@ -154,18 +237,72 @@ def _position(rec: RunRecord, market: Market) -> ProbeResult:
 def _adverse(rec: RunRecord) -> ProbeResult:
     detail = ""
     bad: list[int] = []
+    slip = rec.slippage_bps / 1e4
     for f in rec.fills:
-        ok = (
-            f.price >= f.ref_price - PRICE_EPS
-            if f.side == 1
-            else f.price <= f.ref_price + PRICE_EPS
-        )
-        if not ok:
+        owed = f.ref_price * (1.0 + f.side * slip)
+        eps = PRICE_EPS + PRICE_REL * abs(owed)
+        if not f.side * (f.price - owed) >= -eps:
             if not bad:
                 side = "buy" if f.side == 1 else "sell"
-                detail = f"{f.symbol} bar {f.bar} {side} at {f.price!r} vs ref {f.ref_price!r}"
+                detail = (
+                    f"{f.symbol} bar {f.bar} {side} at {f.price!r}; ref {f.ref_price!r} with "
+                    f"the declared {rec.slippage_bps:g} bps is {owed!r}"
+                )
             bad.append(f.bar)
     return _summary("L6-adverse", len(rec.fills), bad, detail)
+
+
+def _income(rec: RunRecord, market: Market) -> ProbeResult:
+    """Dividends against the market's own actions, interest against the published rate.
+
+    The cash identity alone cannot see invented income: it replays whatever the record says
+    was credited. A dividend belongs to the shares held into the ex-date (splits first).
+    Interest has several day-count conventions, so only a ceiling is checked.
+    """
+    opening = _opening_books(rec, market)
+    due: defaultdict[tuple[int, str], float] = defaultdict(float)
+    for a in market.actions:
+        if a.kind == "dividend":
+            held = opening.get(a.ex_index, {}).get(a.symbol, 0)
+            if held:
+                due[(a.ex_index, a.symbol)] += held * a.value
+    paid: defaultdict[tuple[int, str], float] = defaultdict(float)
+    for bar, sym, amount in rec.dividends:
+        paid[(bar, sym)] += amount
+    detail = ""
+    bad: list[int] = []
+    keys = sorted({*due, *paid})
+    for key in keys:
+        if not _close(paid[key], due[key]):
+            if not bad:
+                detail = (
+                    f"{key[1]} bar {key[0]}: dividend credited {paid[key]!r}, "
+                    f"shares held into the ex-date earn {due[key]!r}"
+                )
+            bad.append(key[0])
+    rf = published_rf(market)
+    ann = true_ann_factor(market.dates)
+    cash = {row.bar: row.cash for row in rec.ledger}
+    for bar, amount in rec.interest:
+        ceiling = 0.0
+        if rf is not None and 0 <= bar < len(market):
+            days = (market.dates[bar] - market.dates[bar - 1]).days if bar else 1
+            base = max(0.0, cash.get(bar, 0.0), cash.get(bar - 1, rec.initial_cash))
+            rate = max(0.0, rf[bar], rf[bar - 1] if bar else 0.0)
+            ceiling = base * rate * max(1.0 / ann, days / DAY_COUNT)
+        if amount > ceiling and not _close(amount, ceiling):
+            if not bad:
+                detail = (
+                    f"bar {bar}: interest {amount!r}, the published rate allows {ceiling!r}"
+                    if rf is not None
+                    else f"bar {bar}: interest {amount!r} with no published rate"
+                )
+            bad.append(bar)
+    checked = len(keys) + len(rec.interest)
+    if not checked:
+        why = "no dividend fell due and no interest was credited"
+        return probe_result("L7-income", 0, 0, 0, 0, None, why, True)
+    return _summary("L7-income", checked, bad, detail)
 
 
 def _equity(rec: RunRecord, market: Market) -> ProbeResult:
@@ -186,52 +323,87 @@ def _equity(rec: RunRecord, market: Market) -> ProbeResult:
     return _summary("L-equity", len(rec.ledger), bad, detail)
 
 
-def _declared(rec: RunRecord) -> ProbeResult:
+def _targets(
+    f: Fill, weight: float, opening_equity: float, closing_equity: float, prev_close: float
+) -> tuple[float, float]:
+    """The lowest and highest share count a weight can mean under common sizing conventions.
+
+    Engines size on the previous or the current equity and at the fill's reference price or
+    the previous close, so every combination is allowed.
+    """
+    counts = [
+        weight * equity / price
+        for equity in (opening_equity, closing_equity)
+        for price in (f.ref_price, prev_close)
+        if math.isfinite(equity) and math.isfinite(price) and price > 0
+    ]
+    return (min(counts), max(counts)) if counts else (math.nan, math.nan)
+
+
+def _off_target(f: Fill, before: int, low: float, high: float) -> bool:
+    """True when the fill moves away from its target or past it, beyond the tolerance."""
+    after = before + f.side * f.qty
+    if f.side == 1:
+        return not after <= high + TARGET_ABS + TARGET_REL * abs(high)
+    return not after >= low - TARGET_ABS - TARGET_REL * abs(low)
+
+
+def _declared(rec: RunRecord, market: Market) -> ProbeResult:
     detail = ""
     bad: list[int] = []
     held_at_close = {row.bar: dict(row.positions) for row in rec.ledger}
-    earliest_decision: dict[str, Instant] = {}
-    for d in rec.decisions:
-        prev = earliest_decision.get(d.symbol)
-        if prev is None or d.exec_time < prev:
-            earliest_decision[d.symbol] = d.exec_time
+    opening = _opening_books(rec, market)
+    ratio: defaultdict[tuple[int, str], float] = defaultdict(lambda: 1.0)
+    for bar, pairs in _splits(market).items():
+        for sym, r in pairs:
+            ratio[(bar, sym)] *= r if r > 0 else 1.0
+    equity = {row.bar: row.equity for row in rec.ledger}
+    by_symbol: defaultdict[str, list[Decision]] = defaultdict(list)
+    for d in sorted(rec.decisions, key=lambda d: d.exec_time):  # stable: later entries win ties
+        by_symbol[d.symbol].append(d)
+    stamps = {sym: [d.exec_time for d in ds] for sym, ds in by_symbol.items()}
+    traded: defaultdict[tuple[int, str], int] = defaultdict(int)
     for f in rec.fills:
+        problem = ""
         entry = FILL_RULES.get(f.rule)
-        matches = entry is not None and (f.exec_time, frozenset(f.inputs)) == (
-            (f.bar, entry[0]),
-            entry[1],
-        )
-        # A stop or target is a full exit, so the stop's intrabar exemption cannot be
-        # claimed by a buy or a partial sell relabelled as one.
-        is_exit = f.rule not in ("stop", "target") or (
-            f.side == -1 and held_at_close.get(f.bar, {}).get(f.symbol, 0) == 0
-        )
-        first_dec = earliest_decision.get(f.symbol)
-        has_decision = f.rule not in ("open", "close") or (
-            first_dec is not None and first_dec <= f.exec_time
-        )
-        if matches and is_exit and has_decision:
-            continue
-        if not bad:
-            if not matches:
-                allowed = (
-                    "no such rule" if entry is None else f"{entry[0]} reading {sorted(entry[1])}"
+        before = opening.get(f.bar, {}).get(f.symbol, 0) + traded[(f.bar, f.symbol)]
+        traded[(f.bar, f.symbol)] += f.side * f.qty
+        if entry is None or (f.exec_time, frozenset(f.inputs)) != ((f.bar, entry[0]), entry[1]):
+            allowed = "no such rule" if entry is None else f"{entry[0]} reading {sorted(entry[1])}"
+            problem = (
+                f"declares {f.exec_time} reading {sorted(f.inputs)}; the table allows {allowed}"
+            )
+        elif f.rule in ("stop", "target"):
+            # A stop or target is a full exit, so the stop's intrabar exemption cannot be
+            # claimed by a buy or a partial sell relabelled as one.
+            if f.side != -1 or held_at_close.get(f.bar, {}).get(f.symbol, 0) != 0:
+                problem = f"is not a full exit (side {f.side}, position after the bar is not zero)"
+        else:
+            n = bisect_right(stamps.get(f.symbol, []), f.exec_time)
+            if n == 0:
+                problem = (
+                    f"at {f.exec_time} has no decision for {f.symbol} at or before {f.exec_time}"
                 )
-                detail = (
-                    f"{f.symbol} bar {f.bar} {f.rule} declares {f.exec_time} reading "
-                    f"{sorted(f.inputs)}; the table allows {allowed}"
+            elif f.bar in equity and f.symbol in market.symbols and f.bar < len(market):
+                d = by_symbol[f.symbol][n - 1]
+                prev = market.bars_of(f.symbol).close[f.bar - 1] if f.bar else math.nan
+                low, high = _targets(
+                    f,
+                    d.weight,
+                    equity.get(f.bar - 1, rec.initial_cash),
+                    equity[f.bar],
+                    prev / ratio[(f.bar, f.symbol)],
                 )
-            elif not is_exit:
-                detail = (
-                    f"{f.symbol} bar {f.bar} {f.rule} is not a full exit "
-                    f"(side {f.side}, position after the bar is not zero)"
-                )
-            else:
-                detail = (
-                    f"{f.symbol} bar {f.bar} {f.rule} at {f.exec_time} has no decision "
-                    f"for {f.symbol} at or before {f.exec_time}"
-                )
-        bad.append(f.bar)
+                if _off_target(f, before, low, high):
+                    verb = "buys" if f.side == 1 else "sells"
+                    problem = (
+                        f"{verb} {f.qty} from {before}, but the decision in force (weight "
+                        f"{d.weight:g} at {d.exec_time}) targets {low:.0f} to {high:.0f} shares"
+                    )
+        if problem:
+            if not bad:
+                detail = f"{f.symbol} bar {f.bar} {f.rule} {problem}"
+            bad.append(f.bar)
     return _summary("D-declared", len(rec.fills), bad, detail)
 
 
@@ -336,16 +508,13 @@ def recompute_metrics(rec: RunRecord, market: Market) -> dict[str, float]:
     return out
 
 
-def _recompute(rec: RunRecord, market: Market) -> ProbeResult:
-    """Compare reported metrics against an independent recomputation from ledger equity.
+def accepted_metrics(rec: RunRecord, market: Market) -> dict[str, tuple[float, ...]]:
+    """Every value the certifier accepts for each reported metric; the first is its own.
 
     Sharpe is accepted under population (ddof=0) or sample (ddof=1) standard deviation,
-    and max drawdown is accepted with the running peak started at equity[0] or at
-    initial_cash. These are reporting conventions, not defects; wrong annualisation (M1)
-    or total-return Sharpe when a rate is present (M2) still fail.
+    and max drawdown with the running peak started at equity[0] or at initial_cash. These
+    are reporting conventions, not defects. Sharpe is absent when it is undefined.
     """
-    if not rec.ledger:
-        return _summary("M-recompute", 0, [], "")
     ann, equity, excess = _excess_returns(rec, market)
     again = recompute_metrics(rec, market)
     allowed: dict[str, tuple[float, ...]] = {k: (v,) for k, v in again.items()}
@@ -356,8 +525,25 @@ def _recompute(rec: RunRecord, market: Market) -> ProbeResult:
     mdd_cash = _max_drawdown(equity, initial_peak=rec.initial_cash)
     if mdd_cash.hex() != again["max_drawdown"].hex():
         allowed["max_drawdown"] = (again["max_drawdown"], mdd_cash)
+    return allowed
+
+
+def metric_matches(reported: float, accepted: Sequence[float]) -> bool:
+    """True when a reported metric equals any accepted value within the tolerance."""
+    return any(_close(reported, v) for v in accepted)
+
+
+def _recompute(rec: RunRecord, market: Market) -> ProbeResult:
+    """Compare reported metrics against an independent recomputation from ledger equity.
+
+    Wrong annualisation (M1) and a total-return Sharpe when a rate is present (M2) fail;
+    the conventions in ``accepted_metrics`` do not.
+    """
+    if not rec.ledger:
+        return _summary("M-recompute", 0, [], "")
+    allowed = accepted_metrics(rec, market)
     keys = [k for k in METRIC_KEYS if k in allowed]
-    wrong = [k for k in keys if not any(_close(rec.metrics[k], v) for v in allowed[k])]
+    wrong = [k for k in keys if not metric_matches(rec.metrics[k], allowed[k])]
     detail = ", ".join(
         f"{k} reported {rec.metrics[k]!r} vs {' or '.join(repr(v) for v in allowed[k])}"
         for k in wrong
@@ -371,15 +557,19 @@ def _recompute(rec: RunRecord, market: Market) -> ProbeResult:
     )
 
 
-def check_invariants(rec: RunRecord, market: Market) -> tuple[ProbeResult, ...]:
-    """The invariants in ``INVARIANTS`` order."""
+def check_invariants(
+    rec: RunRecord, market: Market, costs: CostModel | None = None
+) -> tuple[ProbeResult, ...]:
+    """The invariants in ``INVARIANTS`` order; ``costs`` is the schedule L2-fees checks."""
     return (
         _cash(rec),
+        _fees(rec, market, costs),
         _solvency(rec),
         _range(rec, market),
         _position(rec, market),
         _adverse(rec),
+        _income(rec, market),
         _equity(rec, market),
         _recompute(rec, market),
-        _declared(rec),
+        _declared(rec, market),
     )

@@ -185,7 +185,7 @@ def attribute(table: FactorialTable) -> Attribution:
     splitting of Harsanyi dividends (Harsanyi 1963, International Economic Review
     4(2):194-220).
 
-    Verifies:
+    Verifies, with both tolerances scaled up for tables whose values exceed 1:
         1. Both Shapley computations agree to within ``TOL = 1e-9`` per factor (a real
            independent cross-check between two distinct algorithms).
         2. ``sum(phi.values()) == v(all) - v(none)`` to within ``TOL = 1e-9`` (an
@@ -204,20 +204,22 @@ def attribute(table: FactorialTable) -> Attribution:
     phi_perm = shapley_by_permutation(table)
     phi_div = shapley_by_dividends(table)
 
+    # Relative above 1, so a response in rupees is not failed for float cancellation.
+    tol = TOL * max(1.0, *(abs(v) for v in values.values()))
     for name in table.factors:
         diff = abs(phi_perm[name] - phi_div[name])
-        if diff > TOL:
+        if diff > tol:
             raise AttributionError(
                 f"Shapley cross-check failed for {name!r}: "
                 f"permutation={phi_perm[name]!r} vs dividends={phi_div[name]!r} "
-                f"(diff={diff!r} > {TOL})"
+                f"(diff={diff!r} > {tol})"
             )
 
     v_none = values[frozenset()]
     v_all = values[frozenset(table.factors)]
     phi_sum = math.fsum(phi_perm.values())
     total_change = v_all - v_none
-    if abs(phi_sum - total_change) > TOL:
+    if abs(phi_sum - total_change) > tol:
         raise AttributionError(
             f"Shapley efficiency identity failed: "
             f"sum(phi)={phi_sum!r} vs v(all)-v(none)={total_change!r}"

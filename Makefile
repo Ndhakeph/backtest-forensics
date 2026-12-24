@@ -1,4 +1,4 @@
-.PHONY: test lint types mutants reproduce check
+.PHONY: test lint types mutants stress reproduce check
 
 lint:
 	uv run ruff check src tests scripts
@@ -12,6 +12,9 @@ test:
 
 mutants:
 	uv run btf mutants
+
+stress:
+	uv run python scripts/stress.py --out reports/stress.md
 
 check: lint types test
 	uv run python scripts/check_provenance.py --tracked

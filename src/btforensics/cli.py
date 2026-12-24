@@ -12,6 +12,7 @@ from btforensics.data.loader import DataError
 from btforensics.mutants import catalogue
 from btforensics.mutants.runner import Row, Summary, render, run_catalogue, summary
 from btforensics.report import (
+    COST_SCHEDULES,
     CertifyInputError,
     FailOn,
     certify_target,
@@ -53,8 +54,14 @@ def _parser() -> argparse.ArgumentParser:
     cert.add_argument(
         "--fail-on",
         choices=("critical", "major", "minor"),
-        default="critical",
-        help="minimum finding severity that exits 1 (default critical)",
+        default="major",
+        help="minimum finding severity that exits 1 (default major, so any FAIL verdict does)",
+    )
+    cert.add_argument(
+        "--costs",
+        choices=sorted(COST_SCHEDULES),
+        default=None,
+        help="fail fills that pay less than this fee schedule (default: fee levels not checked)",
     )
     cert.add_argument("--commit", default=None, help="commit SHA to record in evidence.json")
     cs = sub.add_parser("casestudy", help="run the pre-registered NSE case study")
@@ -136,12 +143,17 @@ def _run_certify(args: argparse.Namespace) -> int:
             r=args.r,
             seed=args.seed,
             commit=args.commit,
+            costs=args.costs,
         )
     except CertifyInputError as exc:
         msg = " ".join(str(exc).split())
         print(f"error: {msg}", file=sys.stderr)
         return 2
-    write_report(bundle, args.out)
+    _, _, report_path = write_report(bundle, args.out)
+    failing = ", ".join(p.probe for p in bundle.certificate.results if p.verdict == "FAIL")
+    print(
+        f"btf certify: {bundle.certificate.verdict} ({failing or 'nothing failed'}); {report_path}"
+    )
     return 1 if should_fail(bundle.findings, fail_on) else 0
 
 

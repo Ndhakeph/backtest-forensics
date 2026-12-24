@@ -1,7 +1,7 @@
 [project]
 name = "btforensics"
 version = "1.0.0"
-description = "Most backtesting libraries run your backtest. This one cross-examines it."
+description = "Cross-examines trading backtests, and tests its own checks: causal probes, ledger invariants, a mutant catalogue and a blind test."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

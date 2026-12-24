@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from btforensics.cli import main
+from btforensics.costs import FlatBps
 from btforensics.data import Market
 from btforensics.engine import REFERENCE, ExecutionConfig, ZMeanReversion, make_backtest
 from btforensics.engine.record import LedgerRow, Metrics, RunRecord
 from btforensics.integrity import ProbeResult
 from btforensics.report import (
+    CertifyInputError,
     certify_target,
     finding_severity,
     severity_for_name,
@@ -99,6 +102,31 @@ def bad_return_bt(market: Market) -> object:
     """Target that returns the wrong type instead of RunRecord."""
     del market
     return "not-a-run-record"
+
+
+RUNS = 0
+
+
+def drifting_bt(market: Market) -> RunRecord:
+    """Keeps state between runs, so no two records agree."""
+    global RUNS
+    RUNS += 1
+    rec = clean_bt(market)
+    return replace(rec, metrics=replace(rec.metrics, sharpe=float(RUNS)))
+
+
+def raising_bt(market: Market) -> RunRecord:
+    raise RuntimeError("no data for\n2024")
+
+
+def free_bt(market: Market) -> RunRecord:
+    """Catalogue row R9: the clean engine, charging nothing."""
+    return make_backtest(ZMeanReversion(), costs=FlatBps(0.0))(market)
+
+
+def ddof1_bt(market: Market) -> RunRecord:
+    """Catalogue row C4: a sample-sd Sharpe, a convention the certifier accepts."""
+    return make_backtest(ZMeanReversion(), ExecutionConfig(sharpe_ddof=1))(market)
 
 
 def _write_manifest(root: Path, *, corrupt_hash: bool = False) -> tuple[Path, dict[str, str]]:
@@ -292,6 +320,8 @@ def test_certify_major_finding_respects_fail_on(tmp_path: Path) -> None:
             "4",
             "--seed",
             "0",
+            "--fail-on",
+            "critical",
         ]
     )
     assert code_crit == 0
@@ -308,8 +338,6 @@ def test_certify_major_finding_respects_fail_on(tmp_path: Path) -> None:
             "4",
             "--seed",
             "0",
-            "--fail-on",
-            "major",
         ]
     )
     assert code_major == 1
@@ -515,7 +543,7 @@ def test_severity_table_and_unknown_name_is_critical() -> None:
     ):
         assert severity_for_name(name) == "Critical", name
 
-    for name in ("L4-range", "L6-adverse", "M-recompute"):
+    for name in ("L2-fees", "L4-range", "L6-adverse", "L7-income", "M-recompute"):
         assert severity_for_name(name) == "Major", name
 
     fail_unknown = ProbeResult("X-mystery", 1, 1, 1, 0, "FAIL", 0, "bad", (0.0, 1.0))
@@ -541,5 +569,63 @@ def test_report_date_and_empty_ledger_and_bad_return() -> None:
     assert "Date: 2026-12-18" in bundle.markdown
     assert "- date: 2026-12-18" in bundle.markdown
 
-    with pytest.raises(TypeError, match="expected RunRecord"):
+    with pytest.raises(CertifyInputError, match="expected RunRecord"):
         certify_target(f"{__name__}:bad_return_bt", "fixture_gbm", r=2, seed=0)
+
+
+# ---------------------------------------------------------------- what the exit code means
+
+
+def _certify(target: str, out: Path, *extra: str) -> int:
+    name = f"{__name__}:{target}"
+    argv = ["certify", name, "--market", "fixture_gbm", "--out", str(out), "--r", "2", *extra]
+    return main(argv)
+
+
+@pytest.mark.parametrize(
+    ("target", "words"),
+    [("raising_bt", "raised RuntimeError"), ("drifting_bt", "fix the random seed")],
+)
+def test_a_target_that_cannot_be_judged_exits_two_not_one(
+    target: str, words: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Exit 1 means FAIL. A crash or a non-repeatable run is not a verdict on the backtest."""
+    assert _certify(target, tmp_path / "out") == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and words in err and err.count("\n") == 1
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_verdict_is_printed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _certify("major_m1_bt", tmp_path / "m1") == 1
+    assert capsys.readouterr().out.startswith("btf certify: FAIL (M-recompute); ")
+
+
+def test_costs_flag_turns_missing_fees_into_a_failure(tmp_path: Path) -> None:
+    assert _certify("free_bt", tmp_path / "plain") == 0
+    plain = (tmp_path / "plain" / "report.md").read_text(encoding="utf-8")
+    assert "This backtest charges no fees." in plain
+    assert "Fee levels were not checked against a schedule" in plain
+    assert _certify("free_bt", tmp_path / "held", "--costs", "nse-delivery") == 1
+    findings = json.loads((tmp_path / "held" / "findings.json").read_text(encoding="utf-8"))
+    assert [f["result"] for f in findings if f["verdict"] == "FAIL"] == ["L2-fees"]
+    assert _certify("clean_bt", tmp_path / "clean", "--costs", "nse-delivery") == 0
+    clean = (tmp_path / "clean" / "report.md").read_text(encoding="utf-8")
+    assert "Fee levels were not checked" not in clean
+    assert "- Cost schedule: nse-delivery" in clean
+
+
+def test_metric_table_agrees_with_the_verdict_on_accepted_conventions(tmp_path: Path) -> None:
+    assert _certify("ddof1_bt", tmp_path / "out") == 0
+    md = (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
+    section = md.split("## 6. Reported metrics vs recomputed")[1].split("## 7.")[0]
+    assert "| NO |" not in section
+    assert "| sharpe |" in section
+
+
+def test_report_states_what_a_pass_can_miss(tmp_path: Path) -> None:
+    assert _certify("clean_bt", tmp_path / "out", "--r", "32") == 0
+    md = (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
+    assert "| leak shows on | r = 32 | r = 128 |" in md
+    assert "| 1% of bars | 72.5% | 27.6% |" in md
+    assert "| 10% of bars | 3.4% | 0.0% |" in md
