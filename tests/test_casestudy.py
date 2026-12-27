@@ -6,10 +6,13 @@ import csv
 import dataclasses
 import json
 import math
+import re
 from collections.abc import Sequence
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -224,6 +227,7 @@ def test_run_on_synthetic_manifest_produces_three_files(tmp_path: Path) -> None:
 
     results_path = out_dir / "results.json"
     report_path = out_dir / "report.md"
+    assert (out_dir / "headline.svg").read_text().startswith("<svg")
     svg_path = out_dir / "waterfall.svg"
     assert results_path.is_file()
     assert report_path.is_file()
@@ -420,3 +424,22 @@ def test_waterfall_axis_labels_drop_trailing_zeros() -> None:
         "1.0",
         "-0.2",
     ]
+
+
+def test_headline_chart_agrees_with_the_committed_results() -> None:
+    folder = Path(__file__).parent.parent / "reports" / "case-study"
+    primary = json.loads((folder / "results.json").read_text())["attribution"]["primary"]
+    phi = {name: primary["phi"][name] for name in casestudy.HEADLINE_LABELS}
+    attribution = SimpleNamespace(
+        factors=tuple(phi), phi=phi, v_none=primary["v_none"], v_all=primary["v_all"]
+    )
+    svg = casestudy.render_headline_svg(cast(Any, SimpleNamespace(attribution=attribution)))
+    assert svg == (folder / "headline.svg").read_text()
+
+    printed = [float(v) for v in re.findall(r">([+-]?\d\.\d\d)</text>", svg)]
+    reported, *steps, audited = printed
+    assert steps == sorted(steps)
+    assert round(reported + sum(steps), 2) == audited
+    # A bug that did nothing gets no bar, only the count under the chart.
+    assert "planted bugs. The other 3 did not" in svg
+    assert casestudy.HEADLINE_LABELS["T5"] not in svg

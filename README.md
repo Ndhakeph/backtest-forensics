@@ -7,6 +7,11 @@ behind a strategy can be believed, then tests its own checks and publishes what 
 ![Python 3.10 to 3.12](https://img.shields.io/badge/python-3.10%20to%203.12-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
+![One strategy, before and after its backtest is audited: a Sharpe ratio of 1.01 falls to 0.50](reports/case-study/headline.svg)
+
+A textbook strategy on eight large Indian stocks, 2010 to 2025. I planted the bugs, to measure
+what each one was worth. [The full story is below](#what-it-found-on-real-data).
+
 Before a trading strategy runs with real money, someone replays it on past prices to see what
 it would have earned. That replay is a **backtest**, and small bugs make it look far better
 than it was: reading a price before it was printed, forgetting fees, counting a dividend
@@ -21,17 +26,21 @@ This tool takes a backtest as a Python function and cross-examines it:
 - It **writes a report** that says PASS, FAIL or NO-EVIDENCE, and why. NO-EVIDENCE means a
   check had nothing to test, for example because the strategy never traded.
 
+In a blind test it caught **25 of 30** broken backtests and wrongly accused **1 of 16** honest
+ones. What it still misses is listed under [Limitations](#limitations).
+
 It is for whoever has to decide if a backtest can be trusted, such as an engineering or risk
 team at a broker, a bank or an algo platform. It works on daily prices.
 
 ## See it catch a cheat
 
-This needs [uv](https://docs.astral.sh/uv/) and no market data. The example strategy decides
-using today's closing price, then buys at today's opening price, hours earlier.
+One command, with [uv](https://docs.astral.sh/uv/) installed. It needs no market data and no
+clone. The example strategy decides using today's closing price, then buys at today's opening
+price, hours earlier.
 
 ```bash
-git clone https://github.com/Ndhakeph/backtest-forensics && cd backtest-forensics && uv sync
-uv run btf certify btforensics.examples:same_open_leak --market fixture_gbm --out out/leak
+uvx --from git+https://github.com/Ndhakeph/backtest-forensics btf certify \
+  btforensics.examples:same_open_leak --market fixture_gbm --out out/leak
 ```
 
 ```text
@@ -48,6 +57,50 @@ Three of the sixteen checks in the report, in plain words:
 
 The first row is the usual way to look for this kind of bug, and it sees nothing wrong: the
 strategy never reads tomorrow, only later today.
+
+## How it works
+
+```mermaid
+flowchart LR
+    D["Prices, dividends, rates<br/>each with a print time"] --> B["Your backtest"]
+    B --> C["Certifier<br/>6 causal probes<br/>10 ledger and metric checks"]
+    K["Catalogue<br/>36 planted bugs<br/>15 honest controls<br/>4 known blind spots"] -->|tests| C
+    C --> R["Report:<br/>PASS, FAIL or NO-EVIDENCE"]
+    B --> F["Every on/off mix<br/>of the planted bugs"] --> W["What each bug<br/>was worth"]
+    B --> S["Statistics that allow<br/>for luck"] --> V["Is there an edge?"]
+```
+
+1. **Is it causal?** Six probes change data that printed later. Earlier decisions and trades
+   must not move.
+2. **Do the books balance against outside facts?** Ten checks replay cash, positions and
+   equity, recompute dividends from the market's own records, and require every trade to
+   follow from a declared decision. A record that agrees with itself but is false still fails.
+3. **What did each bug cost?** Every on/off combination is run, and Shapley values (a way to
+   share a total fairly between causes that interact) split the gap between the bugs.
+4. **Is the result more than luck?** The Deflated Sharpe Ratio allows for the number of
+   attempts, which is declared in advance. The Probability of Backtest Overfitting asks how
+   often the best variant on one half of the data falls below the middle on the other half.
+
+### The rule behind the first step
+
+Every price carries the time it printed. On the NSE that is 09:15 for the open and 15:30 for the
+high, low, close and volume; a dividend counts from its announcement. A *fill* is one simulated
+trade. One rule follows.
+
+> Nothing that prints at or after a decision's execution time may change that decision.
+> Nothing outside a fill rule's declared inputs may change the fill.
+
+| An order that fills at | Must be decided before | Its price may use | Nothing may use |
+|---|---|---|---|
+| the open | 09:15 | open | high, low, close, volume |
+| a stop or target level | 09:15 | open; high and low only to see that the level was touched | close, volume |
+| the close | 15:30 | close | high, low, volume |
+
+The tool changes exactly the forbidden values and demands identical decisions and trades.
+
+The core uses only the Python standard library, so the whole certification path can be read
+without knowing pandas. Codes such as T5 or L2-fees each name one planted bug or one check.
+[docs/methodology.md](docs/methodology.md) explains them all, for a reader who is not a quant.
 
 ## Results
 
@@ -70,15 +123,13 @@ stocks, the variants, the pass mark, and the six bugs to plant in a "naive" vers
 naive variant buys when a stock looks oversold (an RSI rule). Its backtest reports a Sharpe
 ratio (return per unit of risk) of 1.01. Audited, the same strategy earns 0.50.
 
-![Why a naive backtest reported a Sharpe ratio of 1.01 when the audited one earns 0.50](reports/case-study/waterfall.svg)
-
 | | Naive | Audited |
 |---|---:|---:|
 | Sharpe ratio, as the backtest reports it | 1.01 | 0.50 |
 | Yearly return (log) | 18.0% | 14.0% |
 | Certificate | FAIL, on 5 checks | PASS |
 
-The codes in brackets match the chart.
+The codes in brackets match the [detailed chart](reports/case-study/waterfall.svg).
 
 - **Half the gap is a calendar.** Counting 365 trading days in a year and not 252 (M1) adds 0.26
   to the Sharpe ratio and no money at all. It scales the ratio up, and it spreads the 6.5%
@@ -109,12 +160,17 @@ decisions, the trades, the daily ledger and the metrics you report.
 from btforensics.data import Market
 from btforensics.engine import RunRecord
 
-def run(market: Market) -> RunRecord:
-    ...  # call your engine on `market`, then copy its output into the record
+
+def run(
+    market: Market,
+) -> RunRecord: ...  # call your engine on `market`, then copy its output into the record
 ```
 
+Then, from the folder that holds that file:
+
 ```bash
-uv run btf certify mybacktest:run --market fixture_gbm --costs nse-delivery --out out/mine
+uvx --from git+https://github.com/Ndhakeph/backtest-forensics btf certify \
+  mybacktest:run --market fixture_gbm --costs nse-delivery --out out/mine
 ```
 
 - `--market` takes a built-in synthetic market or your own data manifest.
@@ -128,48 +184,6 @@ uv run btf certify mybacktest:run --market fixture_gbm --costs nse-delivery --ou
 [scripts/real_engine.py](scripts/real_engine.py) is a worked example for Backtesting.py. If
 your library defines Sharpe or CAGR (annual growth) its own way, declare it in
 `RunRecord.conventions`.
-
-## How it works
-
-Every price carries the time it printed. On the NSE that is 09:15 for the open and 15:30 for the
-high, low, close and volume; a dividend counts from its announcement. A *fill* is one simulated
-trade. One rule follows.
-
-> Nothing that prints at or after a decision's execution time may change that decision.
-> Nothing outside a fill rule's declared inputs may change the fill.
-
-| An order that fills at | Must be decided before | Its price may use | Nothing may use |
-|---|---|---|---|
-| the open | 09:15 | open | high, low, close, volume |
-| a stop or target level | 09:15 | open; high and low only to see that the level was touched | close, volume |
-| the close | 15:30 | close | high, low, volume |
-
-The tool changes exactly the forbidden values and demands identical decisions and trades.
-
-```mermaid
-flowchart LR
-    D["Prices, dividends, rates<br/>each with a print time"] --> B["Your backtest"]
-    B --> C["Certifier<br/>6 causal probes<br/>10 ledger and metric checks"]
-    K["Catalogue<br/>36 planted bugs<br/>15 honest controls<br/>4 known blind spots"] -->|tests| C
-    C --> R["Report:<br/>PASS, FAIL or NO-EVIDENCE"]
-    B --> F["Every on/off mix<br/>of the planted bugs"] --> W["What each bug<br/>was worth"]
-    B --> S["Statistics that allow<br/>for luck"] --> V["Is there an edge?"]
-```
-
-1. **Is it causal?** Six probes change data that printed later. Earlier decisions and trades
-   must not move.
-2. **Do the books balance against outside facts?** Ten checks replay cash, positions and
-   equity, recompute dividends from the market's own records, and require every trade to
-   follow from a declared decision. A record that agrees with itself but is false still fails.
-3. **What did each bug cost?** Every on/off combination is run, and Shapley values (a way to
-   share a total fairly between causes that interact) split the gap between the bugs.
-4. **Is the result more than luck?** The Deflated Sharpe Ratio allows for the number of
-   attempts, which is declared in advance. The Probability of Backtest Overfitting asks how
-   often the best variant on one half of the data falls below the middle on the other half.
-
-The core uses only the Python standard library, so the whole certification path can be read
-without knowing pandas. Codes such as T5 or L2-fees each name one planted bug or one check.
-[docs/methodology.md](docs/methodology.md) explains them all, for a reader who is not a quant.
 
 ## How the tool itself is tested
 
@@ -271,7 +285,8 @@ satisfies no regulation, and its report is for internal review, not for advertis
 ## Reproduce everything
 
 ```bash
-make check          # lint, strict types, 581 tests (98.0% coverage), provenance scan
+git clone https://github.com/Ndhakeph/backtest-forensics && cd backtest-forensics && uv sync
+make check          # lint, strict types, 583 tests (98.0% coverage), provenance scan
 make mutants        # the 55-row catalogue, about 6 minutes on 4 cores
 make stress         # the 172 honest and 20 broken backtests
 make real-engine    # honest runs on Backtesting.py

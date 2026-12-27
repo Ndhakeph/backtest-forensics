@@ -10,7 +10,7 @@ Implements the contract in reports/preregistration.md:
 4. Run all 15 variants audited, recomputing daily excess returns and metrics from each ledger,
    then compute PSR(0), MinTRL(0.05), DSR(N=15) + sensitivity, CSCV PBO (S in {8, 10, 12, 16}),
    stationary bootstrap 95% CI, Lo's eta, intrabar interval, and risk-free rate sensitivity.
-5. Write results.json, report.md, and a plain ASCII SVG waterfall.svg.
+5. Write results.json, report.md, and two plain ASCII SVG charts, waterfall.svg and headline.svg.
 """
 
 from __future__ import annotations
@@ -651,6 +651,87 @@ def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str
     return "\n".join(lines) + "\n"
 
 
+HEADLINE_LABELS: dict[str, str] = {
+    "T3": "Average taken over future prices",
+    "T5": "Old prices adjusted for later splits",
+    "T6": "Interest rate read before it was published",
+    "X1": "Stops filled at prices the market skipped",
+    "COSTS": "Trading fees left out",
+    "M1": "Year counted as 365 trading days, not 252",
+}
+"""What each planted bug did, in words a reader needs no background for."""
+
+
+def render_headline_svg(primary: ResponseAttribution) -> str:
+    """The README's opening chart: from the reported Sharpe ratio down to the audited one."""
+    attr = primary.attribution
+    if attr is None:
+        return render_waterfall_svg(primary, "")
+
+    moved = sorted((n for n in attr.factors if attr.phi[n] != 0.0), key=lambda n: -attr.phi[n])
+    # Each row is (label, bar start, bar end, printed value, colour).
+    rows = [("What the backtest reported", 0.0, attr.v_all, f"{attr.v_all:.2f}", "#34495e")]
+    running = attr.v_all
+    for name in moved:
+        after = running - attr.phi[name]
+        rows.append((HEADLINE_LABELS[name], running, after, f"{after - running:+.2f}", "#c0392b"))
+        running = after
+    rows.append(("What is left after the audit", 0.0, attr.v_none, f"{attr.v_none:.2f}", "#257de0"))
+
+    ends = [v for _, start, end, _, _ in rows for v in (start, end)]
+    lo, hi = min(0.0, *ends), max(0.0, *ends)
+    left, right, top, pitch, bar_h = 330.0, 690.0, 84.0, 38.0, 22.0
+    scale = (right - left) / ((hi - lo) or 1.0)
+    width, height = 760, round(top + pitch * len(rows) + 34.0)
+    nil = len(attr.factors) - len(moved)
+    note = f"This copy of the backtest has {len(attr.factors)} planted bugs."
+    if nil:
+        note += f" The other {nil} did not change this result."
+
+    def text(x: float, y: float, size: int, fill: str, body: str, extra: str = "") -> str:
+        return (
+            f'  <text x="{x:.1f}" y="{y:.1f}" font-family="sans-serif" font-size="{size}" '
+            f'fill="{fill}"{extra}>{html.escape(body, quote=True)}</text>'
+        )
+
+    bold = ' font-weight="bold"'
+    lines = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
+        f'width="{width}" height="{height}">',
+        f'  <rect width="{width}" height="{height}" fill="#ffffff"/>',
+        text(
+            24.0,
+            34.0,
+            18,
+            "#191919",
+            "One strategy, before and after its backtest is audited",
+            bold,
+        ),
+        text(24.0, 57.0, 13, "#666666", "Sharpe ratio: return per unit of risk. Higher is better."),
+    ]
+    for i, (label, start, end, value, colour) in enumerate(rows):
+        y = top + pitch * i
+        x0, x1 = (left + (min(start, end) - lo) * scale, left + (max(start, end) - lo) * scale)
+        weight = bold if i in (0, len(rows) - 1) else ""
+        lines.append(
+            text(left - 14.0, y + 16.0, 13, "#191919", label, f' text-anchor="end"{weight}')
+        )
+        lines.append(
+            f'  <rect x="{x0:.1f}" y="{y:.1f}" width="{max(x1 - x0, 2.0):.1f}" '
+            f'height="{bar_h:.1f}" rx="2" fill="{colour}"/>'
+        )
+        lines.append(text(x1 + 8.0, y + 16.0, 14, "#191919", value, weight))
+        if i < len(rows) - 1:
+            x = left + (end - lo) * scale
+            lines.append(
+                f'  <line x1="{x:.1f}" y1="{y + bar_h:.1f}" x2="{x:.1f}" y2="{y + pitch:.1f}" '
+                'stroke="#999999" stroke-width="1"/>'
+            )
+    lines.append(text(24.0, height - 14.0, 12, "#666666", note))
+    lines.append("</svg>")
+    return "\n".join(lines) + "\n"
+
+
 def _fmt_opt(val: object, fmt: str = ".4f") -> str:
     if val is None:
         return "n/a"
@@ -1222,4 +1303,5 @@ def run(
     (out_dir / "waterfall.svg").write_text(
         render_waterfall_svg(primary_attr, winner_label), encoding="utf-8"
     )
+    (out_dir / "headline.svg").write_text(render_headline_svg(primary_attr), encoding="utf-8")
     return payload
