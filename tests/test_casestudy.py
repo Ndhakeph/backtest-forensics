@@ -402,3 +402,21 @@ def test_null_factors_durable_record(strategy: Strategy) -> None:
     assert sec.phi["M1"] == 0.0
     assert "M1" in res["secondary"].null_factors
     assert prim.phi["M1"] > 0.0
+
+
+@pytest.mark.parametrize(
+    ("raw", "step"), [(0.253, 0.5), (0.2, 0.2), (0.21, 0.25), (1.0, 1.0), (0.07, 0.1), (30.0, 50.0)]
+)
+def test_waterfall_axis_steps_are_round_numbers(raw: float, step: float) -> None:
+    assert casestudy._nice_step(raw) == pytest.approx(step)
+
+
+def test_waterfall_axis_labels_drop_trailing_zeros() -> None:
+    assert [casestudy._tick_label(v) for v in (0.0, -0.0, 0.25, 0.5, 1.0, -0.2)] == [
+        "0",
+        "0",
+        "0.25",
+        "0.5",
+        "1.0",
+        "-0.2",
+    ]

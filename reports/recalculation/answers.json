@@ -1,0 +1,1461 @@
+{
+  "A_single_series": {
+    "sharpe_per_period": 0.010376404952171724,
+    "sharpe_annual": 0.16472032203807271,
+    "skew": 2.03041526171113,
+    "raw_kurtosis": 42.16936177557581,
+    "psr_vs_0": 0.6575599712696614,
+    "psr_vs_0.5_annual": 0.20439887334698187,
+    "min_track_record_days": 24627.595989067187,
+    "lo_adjusted_sharpe_q252": 0.1695925325957302,
+    "lo_adjusted_sharpe_q21": 0.046429284001216424
+  },
+  "A_bootstrap": {
+    "low": -0.6992788477378228,
+    "high": 0.9511543188569532
+  },
+  "B_trials": {
+    "trials_15": {
+      "S8": {
+        "pbo": 0.1,
+        "splits": 70,
+        "logit_negative": 5,
+        "logit_zero": 2,
+        "logit_positive": 63
+      },
+      "S10": {
+        "pbo": 0.07539682539682539,
+        "splits": 252,
+        "logit_negative": 10,
+        "logit_zero": 9,
+        "logit_positive": 233
+      },
+      "S12": {
+        "pbo": 0.11688311688311688,
+        "splits": 924,
+        "logit_negative": 66,
+        "logit_zero": 42,
+        "logit_positive": 816
+      },
+      "best_trial": "t11",
+      "best_sharpe_annual": 1.4209690483315032,
+      "variance_of_annual_sharpes": 0.5219954124440332,
+      "expected_max_sharpe_annual": 1.2793056088828862,
+      "deflated_sharpe": 0.6246354367490847,
+      "n_eff_participation": 3.322547180230606,
+      "n_eff_average_correlation": 7.9909846041976
+    },
+    "trials_8": {
+      "S8": {
+        "pbo": 0.12857142857142856,
+        "splits": 70,
+        "logit_negative": 9,
+        "logit_zero": 0,
+        "logit_positive": 61
+      },
+      "S10": {
+        "pbo": 0.25,
+        "splits": 252,
+        "logit_negative": 63,
+        "logit_zero": 0,
+        "logit_positive": 189
+      },
+      "S12": {
+        "pbo": 0.29545454545454547,
+        "splits": 924,
+        "logit_negative": 273,
+        "logit_zero": 0,
+        "logit_positive": 651
+      },
+      "best_trial": "t3",
+      "best_sharpe_annual": 1.0475457409027324,
+      "variance_of_annual_sharpes": 0.4199747733448581,
+      "expected_max_sharpe_annual": 0.9455207942161075,
+      "deflated_sharpe": 0.5806248107314889,
+      "n_eff_participation": 4.826038243981247,
+      "n_eff_average_correlation": 5.859961306655754
+    },
+    "trials_5": {
+      "S8": {
+        "pbo": 0.32857142857142857,
+        "splits": 70,
+        "logit_negative": 18,
+        "logit_zero": 5,
+        "logit_positive": 47
+      },
+      "S10": {
+        "pbo": 0.34523809523809523,
+        "splits": 252,
+        "logit_negative": 52,
+        "logit_zero": 35,
+        "logit_positive": 165
+      },
+      "S12": {
+        "pbo": 0.3008658008658009,
+        "splits": 924,
+        "logit_negative": 175,
+        "logit_zero": 103,
+        "logit_positive": 646
+      },
+      "best_trial": "t5",
+      "best_sharpe_annual": 0.8920697065160363,
+      "variance_of_annual_sharpes": 0.21211848417262733,
+      "expected_max_sharpe_annual": 0.5492649391585825,
+      "deflated_sharpe": 0.7519244976166644,
+      "n_eff_participation": 3.4763823226403328,
+      "n_eff_average_correlation": 3.3321462333549037
+    },
+    "trials_7": {
+      "S8": {
+        "pbo": 0.44285714285714284,
+        "splits": 70,
+        "logit_negative": 26,
+        "logit_zero": 5,
+        "logit_positive": 39
+      },
+      "S10": {
+        "pbo": 0.45634920634920634,
+        "splits": 252,
+        "logit_negative": 72,
+        "logit_zero": 43,
+        "logit_positive": 137
+      },
+      "S12": {
+        "pbo": 0.5746753246753247,
+        "splits": 924,
+        "logit_negative": 337,
+        "logit_zero": 194,
+        "logit_positive": 393
+      },
+      "best_trial": "t7",
+      "best_sharpe_annual": 0.7558033654936671,
+      "variance_of_annual_sharpes": 0.1979497533527568,
+      "expected_max_sharpe_annual": 0.6169973768267927,
+      "deflated_sharpe": 0.5983171181311959,
+      "n_eff_participation": 2.2489942182256186,
+      "n_eff_average_correlation": 3.4412445590754466
+    }
+  },
+  "C_deflation": {
+    "c1": {
+      "expected_max_sharpe_annual": 0.4058801527224299,
+      "deflated_sharpe": 0.6487631266029545,
+      "min_track_record_days_vs_0": 2705.8954797714273
+    },
+    "c2": {
+      "expected_max_sharpe_annual": 1.1992277098336546,
+      "deflated_sharpe": 0.5005156089790538,
+      "min_track_record_days_vs_0": 507.49939314286286
+    },
+    "c3": {
+      "expected_max_sharpe_annual": 0.0,
+      "deflated_sharpe": 0.9779678532558527,
+      "min_track_record_days_vs_0": 834.5331417023112
+    },
+    "c4": {
+      "expected_max_sharpe_annual": 1.9555207064998803,
+      "deflated_sharpe": 0.5725319692944189,
+      "min_track_record_days_vs_0": 193.7207067648509
+    },
+    "c5": {
+      "expected_max_sharpe_annual": 0.31626262509259384,
+      "deflated_sharpe": 0.7193020186594715,
+      "min_track_record_days_vs_0": 2729.5405734552246
+    }
+  },
+  "D_attribution": {
+    "factorial_4": {
+      "share": {
+        "f1": -0.20913448918333333,
+        "f2": 0.0,
+        "f3": -0.27558179443333336,
+        "f4": 0.19815224761666667
+      },
+      "total_change": -0.286564036,
+      "sum_abs_interactions_of_3_or_more": 0.0300000002
+    },
+    "factorial_6": {
+      "share": {
+        "f1": -0.32369475097333333,
+        "f2": 0.0,
+        "f3": 0.08626197930166667,
+        "f4": -0.030221984248333333,
+        "f5": 0.24107142959333333,
+        "f6": 0.10112772682666667
+      },
+      "total_change": 0.0745444005,
+      "sum_abs_interactions_of_3_or_more": 0.9300000016
+    },
+    "factorial_rupees": {
+      "share": {
+        "f1": -7170.517409804542,
+        "f2": 0.0,
+        "f3": -16766.928935177773,
+        "f4": 8855.243063151709,
+        "f5": 66044.3932956146
+      },
+      "total_change": 50962.190013784,
+      "sum_abs_interactions_of_3_or_more": 52500.0000000002
+    }
+  },
+  "E_intervals": {
+    "b1": {
+      "low": 0.0,
+      "high": 0.10888116067935288
+    },
+    "b2": {
+      "low": 0.0007908685979525573,
+      "high": 0.16217099418151154
+    },
+    "b3": {
+      "low": 0.007660736346456386,
+      "high": 0.20806942989500743
+    },
+    "b4": {
+      "low": 0.23698410055174315,
+      "high": 0.5935507534235236
+    },
+    "b5": {
+      "low": 0.8911188393206471,
+      "high": 1.0
+    },
+    "b6": {
+      "low": 0.4489967589630295,
+      "high": 0.9221284537089564
+    },
+    "b7": {
+      "low": 0.0,
+      "high": 0.0009336938576734633
+    },
+    "b8": {
+      "low": 0.14663279963467313,
+      "high": 0.9472550494736831
+    }
+  },
+  "F_fees": {
+    "x1": {
+      "brokerage": "20.00",
+      "stt": "125.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x2": {
+      "brokerage": "20.00",
+      "stt": "88.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x3": {
+      "brokerage": "20.00",
+      "stt": "125.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x4": {
+      "brokerage": "20.00",
+      "stt": "88.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x5": {
+      "brokerage": "20.00",
+      "stt": "125.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x6": {
+      "brokerage": "20.00",
+      "stt": "88.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x7": {
+      "brokerage": "20.00",
+      "stt": "125.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x8": {
+      "brokerage": "20.00",
+      "stt": "88.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x9": {
+      "brokerage": "20.00",
+      "stt": "125.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x10": {
+      "brokerage": "20.00",
+      "stt": "88.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x11": {
+      "brokerage": "20.00",
+      "stt": "125.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x12": {
+      "brokerage": "20.00",
+      "stt": "88.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x13": {
+      "brokerage": "20.00",
+      "stt": "125.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x14": {
+      "brokerage": "20.00",
+      "stt": "88.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x15": {
+      "brokerage": "20.00",
+      "stt": "125.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x16": {
+      "brokerage": "20.00",
+      "stt": "88.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x17": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x18": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x19": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x20": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x21": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x22": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x23": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x24": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x25": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x26": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x27": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x28": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x29": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x30": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x31": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x32": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x33": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x34": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x35": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x36": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x37": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x38": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x39": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x40": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x41": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x42": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x43": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x44": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x45": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x46": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x47": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x48": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x49": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x50": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x51": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.20",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x52": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.14",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x53": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.15",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x54": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x55": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.15",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x56": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x57": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.15",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x58": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x59": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.15",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x60": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x61": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.15",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x62": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x63": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.15",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x64": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x65": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x66": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x67": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x68": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x69": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x70": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x71": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x72": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x73": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.05",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x74": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x75": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.05",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x76": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x77": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.05",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x78": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x79": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.05",
+      "stamp": "10.00",
+      "indirect_tax": null
+    },
+    "x80": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "7.00",
+      "indirect_tax": null
+    },
+    "x81": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.05",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x82": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x83": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": null,
+      "sebi": "0.05",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x84": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x85": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.05",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x86": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x87": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.05",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x88": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x89": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.05",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x90": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x91": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.05",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x92": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": null,
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x93": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x94": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x95": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x96": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x97": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.45",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x98": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x99": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.45",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x100": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x101": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.45",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x102": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x103": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.45",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x104": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x105": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.45",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x106": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x107": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.45",
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x108": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x109": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": "0.10",
+      "sebi": "0.10",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x110": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": "0.07",
+      "sebi": "0.07",
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x111": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.25",
+      "ipft": "0.10",
+      "sebi": "0.10",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x112": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": "0.07",
+      "sebi": "0.07",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x113": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.22",
+      "ipft": "0.10",
+      "sebi": "0.10",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x114": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": "0.07",
+      "sebi": "0.07",
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x115": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.22",
+      "ipft": "0.10",
+      "sebi": "0.10",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x116": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": "0.07",
+      "sebi": "0.07",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x117": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.22",
+      "ipft": "0.10",
+      "sebi": "0.10",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x118": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": "0.07",
+      "sebi": "0.07",
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x119": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "3.22",
+      "ipft": "0.10",
+      "sebi": "0.10",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x120": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": "0.07",
+      "sebi": "0.07",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x121": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "2.97",
+      "ipft": "0.10",
+      "sebi": "0.10",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x122": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": "0.07",
+      "sebi": "0.07",
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x123": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "2.97",
+      "ipft": "0.10",
+      "sebi": "0.10",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x124": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": "0.07",
+      "sebi": "0.07",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x125": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "2.97",
+      "ipft": "0.10",
+      "sebi": "0.10",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x126": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": "0.07",
+      "sebi": "0.07",
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x127": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": "2.97",
+      "ipft": "0.10",
+      "sebi": "0.10",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x128": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": "0.07",
+      "sebi": "0.07",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x129": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x130": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x131": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x132": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x133": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "15.00",
+      "indirect_tax": null
+    },
+    "x134": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "11.00",
+      "indirect_tax": null
+    },
+    "x135": {
+      "brokerage": "20.00",
+      "stt": "100.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.10",
+      "stamp": "0.00",
+      "indirect_tax": null
+    },
+    "x136": {
+      "brokerage": "20.00",
+      "stt": "70.00",
+      "exchange": null,
+      "ipft": null,
+      "sebi": "0.07",
+      "stamp": "0.00",
+      "indirect_tax": null
+    }
+  }
+}

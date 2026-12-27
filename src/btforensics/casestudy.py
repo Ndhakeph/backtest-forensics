@@ -490,10 +490,10 @@ def _serialize_intrabar(iv: intrabar.IntrabarInterval) -> dict[str, object]:
 
 
 WATERFALL_CAPTIONS: dict[str, str] = {
-    "Audited": "reference",
+    "Audited": "bugs removed",
     "T3": "z-score leak",
     "T5": "split leak",
-    "T6": "rf leak",
+    "T6": "rate leak",
     "X1": "gap stops",
     "COSTS": "no fees",
     "M1": "365-day year",
@@ -502,9 +502,20 @@ WATERFALL_CAPTIONS: dict[str, str] = {
 """Plain-English second line under each waterfall bar, so the codes read on their own."""
 
 
+def _nice_step(raw: float) -> float:
+    """The smallest of 1, 2, 2.5 or 5 times a power of ten that is at least ``raw``."""
+    scale = 10.0 ** math.floor(math.log10(raw))
+    return next(m * scale for m in (1.0, 2.0, 2.5, 5.0, 10.0) if m * scale >= raw * (1.0 - 1e-9))
+
+
+def _tick_label(value: float) -> str:
+    text = f"{value:.4f}".rstrip("0")
+    return "0" if float(text) == 0.0 else text + "0" if text.endswith(".") else text
+
+
 def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str:
     """Render a plain ASCII SVG waterfall from audited to naive reported Sharpe."""
-    title = html.escape(f"Shapley Waterfall: {winner_label} (reported Sharpe)", quote=True)
+    title = html.escape("What each planted bug added to the reported Sharpe ratio", quote=True)
     if primary.attribution is None:
         msg = html.escape(
             f"Attribution not computable: {len(primary.none_cells)} non-finite cell(s).",
@@ -541,10 +552,11 @@ def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str
         y_min -= 0.5
         y_max += 0.5
         span = 1.0
-    lo = y_min - 0.18 * span
-    hi = y_max + 0.18 * span
+    tick = _nice_step(span / 6.0)
+    lo = math.floor((y_min - 0.02 * span) / tick) * tick if y_min < 0.0 else 0.0
+    hi = math.ceil((y_max + 0.08 * span) / tick) * tick
 
-    width, height = 760, 400
+    width, height = 760, 412
     left, right, top, bottom = 72.0, 736.0, 56.0, 336.0
     plot_h = bottom - top
     plot_w = right - left
@@ -567,8 +579,8 @@ def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str
         f'font-weight="bold" fill="#222222">{title}</text>',
     ]
 
-    for tick_i in range(5):
-        val = lo + (hi - lo) * tick_i / 4.0
+    for tick_i in range(round((hi - lo) / tick) + 1):
+        val = lo + tick_i * tick
         yp = y_px(val)
         lines.append(
             f'  <line x1="{left:.1f}" y1="{yp:.1f}" x2="{right:.1f}" y2="{yp:.1f}" '
@@ -576,7 +588,7 @@ def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str
         )
         lines.append(
             f'  <text x="{left - 8.0:.1f}" y="{yp + 4.0:.1f}" text-anchor="end" '
-            f'font-family="sans-serif" font-size="11" fill="#555555">{val:.2f}</text>'
+            f'font-family="sans-serif" font-size="11" fill="#555555">{_tick_label(val)}</text>'
         )
 
     y_zero = y_px(0.0)
@@ -627,8 +639,13 @@ def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str
 
     lines.append(
         f'  <text x="{left:.1f}" y="{height - 12}" font-family="sans-serif" '
-        'font-size="10" fill="#666666">Bars allocate v(naive) - v(audited) across the declared '
-        "6-factor set (Shapley values).</text>"
+        'font-size="10" fill="#666666">'
+        + html.escape(
+            f"Variant {winner_label}. The gap is split by Shapley values over every on/off "
+            f"combination of the {len(attr.factors)} bugs.",
+            quote=True,
+        )
+        + "</text>"
     )
     lines.append("</svg>")
     return "\n".join(lines) + "\n"

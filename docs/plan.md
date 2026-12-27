@@ -1,9 +1,10 @@
-# PLAN: backtest-forensics
+# Design plan
 
-Gate 1 deliverable. This file fixes scope, the mutant catalogue, the cost model's sources,
-the data and licensing plan, risks, and build order. No package code exists yet.
-Every claim that came from research has been checked against a primary source. The results
-are in section 9. Anything I could not verify is marked so and has a fallback.
+This is the plan as it stood before the package was written, kept as a record of the
+decisions. The code has since moved on: where the two differ, the
+[README](../README.md) and [methodology.md](methodology.md) are current. Claims taken from
+research were checked against a primary source (section 9); anything that could not be
+verified is marked so.
 
 ---
 

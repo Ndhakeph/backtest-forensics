@@ -1,16 +1,14 @@
 """Transaction cost models for NSE cash-market equity delivery trades.
 
-Rounding follows the statutory and broker contract-note rules documented in the schedule:
+Rounding is statutory for STT and stamp duty, and a convention of this project for the rest:
 - STT: nearest rupee, half-up (STT Rules 2004 Rule 4; NSE/FATAX/20990, NSE/FATAX/73524).
 - Stamp duty: ceiling to the rupee under the pre-Jul-2020 Maharashtra proxy
   (Maharashtra Stamp Act 1958 Sch I Art 51A(b)(i), 'or part thereof'); nearest rupee,
   half-up from 1 Jul 2020 (NCL/CMPT/43115 Annexure 1 para 2).
 - Brokerage, NSE transaction charge, IPFT, SEBI fee: half-up to the paisa (Rs 0.01),
-  each line separately (NSE/FA/46730, NSE/FA/56129, NSE/FA/61137, NSE/FA/64232,
-  NSE/FA/73061, SEBI/LAD-NRO/GN/2020/011).
+  each line separately. No circular found states a rule for these.
 - Indirect tax (service tax / GST): half-up to the paisa on the sum of already-rounded
-  base lines (CGST/IGST 11/2017-CT(R); Notification 04/2022-Central Tax (Rate),
-  NSE/FATAX/52993).
+  base lines, also a convention.
 """
 
 from __future__ import annotations
@@ -47,7 +45,7 @@ def _round_rupee(value: Decimal, rounding: str = ROUND_HALF_UP) -> Decimal:
 
 
 def _round_charge(value: Decimal, mode: RoundingMode) -> Decimal:
-    """Round a Decimal charge according to a RateRow's statutory rounding mode."""
+    """Round a Decimal charge according to a RateRow's rounding mode."""
     if mode == "paisa_half_up":
         return _round_paisa(value)
     if mode == "rupee_ceil":

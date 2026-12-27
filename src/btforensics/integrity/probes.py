@@ -6,8 +6,8 @@ Two comparison rules, on purpose:
   decisions, fills and ledger rows with bar <= c must be bit-identical. This is the
   conventional suffix check that existing leak detectors ship, so the catalogue can
   measure what that check misses.
-- **Time-stamped** (F-samebar, F-aux, F-actions; the fill-time rule of PLAN.md section
-  12.5): a perturbation at instant theta
+- **Time-stamped** (F-samebar, F-aux, F-actions; the fill-time rule of docs/plan.md
+  section 12.5): a perturbation at instant theta
   changes data printing at or after theta. Then decisions with exec_time <= theta (no
   decision may read the print it executes at), fills with exec_time < theta, and ledger
   rows stamped (bar, 15:30) < theta must be bit-identical.

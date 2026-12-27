@@ -1,7 +1,7 @@
 """Dated NSE cash-market equity delivery statutory and exchange fee schedule.
 
 Each row covers a date range; together they run from 2010-01-01 onward with no gaps or
-overlaps (PLAN.md section 12.3). Primary regulatory and exchange references include:
+overlaps (docs/plan.md section 12.3). Primary regulatory and exchange references include:
 - STT: Finance Act 2006 s.76; Finance Act 2012; NSE/FATAX/20990, 23500, 27711, 32385,
   63809, 73524; STT Rules 2004 Rules 3 and 4.
 - NSE transaction charges (first-slab retail pass-through before 1 Oct 2024, flat thereafter):
@@ -15,6 +15,15 @@ overlaps (PLAN.md section 12.3). Primary regulatory and exchange references incl
 - Indirect tax (service tax and GST): Notifications 8/2009-ST, 14/2015-ST, 21/2015-ST,
   22/2015-ST; Finance Act 2012; Finance Act 2016 Ch VI; CGST/IGST 11/2017-CT(R) and
   8/2017-IT(R); Notification 04/2022-Central Tax (Rate) (NSE/FATAX/52993).
+
+Known gaps (docs/methodology.md section 8):
+- From 1 Aug 2020 to 31 Mar 2023 NSE charged Rs 275 per crore, not 325 or 345, on EQ-series
+  stocks outside the NIFTY 50 and NIFTY Next 50 (NSE/FA/46225, 47844, 49796, 50832, 51855,
+  53913). A trade here carries no index membership, so the standard rate is used for all.
+- Taxing the exchange charge but not the SEBI fee before July 2017 is a convention: the
+  sources disagree on both.
+- The start date of the Rs 0.01 per crore IPFT rate is not sourced; NSE/FA/56129 only calls
+  it "existing" in March 2023.
 """
 
 from __future__ import annotations
