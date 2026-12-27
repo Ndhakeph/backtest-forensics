@@ -10,7 +10,7 @@ Implements the contract in reports/preregistration.md:
 4. Run all 15 variants audited, recomputing daily excess returns and metrics from each ledger,
    then compute PSR(0), MinTRL(0.05), DSR(N=15) + sensitivity, CSCV PBO (S in {8, 10, 12, 16}),
    stationary bootstrap 95% CI, Lo's eta, intrabar interval, and risk-free rate sensitivity.
-5. Write results.json, report.md, and a plain ASCII SVG waterfall.svg.
+5. Write results.json, report.md, and two plain ASCII SVG charts, waterfall.svg and headline.svg.
 """
 
 from __future__ import annotations
@@ -490,10 +490,10 @@ def _serialize_intrabar(iv: intrabar.IntrabarInterval) -> dict[str, object]:
 
 
 WATERFALL_CAPTIONS: dict[str, str] = {
-    "Audited": "reference",
+    "Audited": "bugs removed",
     "T3": "z-score leak",
     "T5": "split leak",
-    "T6": "rf leak",
+    "T6": "rate leak",
     "X1": "gap stops",
     "COSTS": "no fees",
     "M1": "365-day year",
@@ -502,9 +502,20 @@ WATERFALL_CAPTIONS: dict[str, str] = {
 """Plain-English second line under each waterfall bar, so the codes read on their own."""
 
 
+def _nice_step(raw: float) -> float:
+    """The smallest of 1, 2, 2.5 or 5 times a power of ten that is at least ``raw``."""
+    scale = 10.0 ** math.floor(math.log10(raw))
+    return next(m * scale for m in (1.0, 2.0, 2.5, 5.0, 10.0) if m * scale >= raw * (1.0 - 1e-9))
+
+
+def _tick_label(value: float) -> str:
+    text = f"{value:.4f}".rstrip("0")
+    return "0" if float(text) == 0.0 else text + "0" if text.endswith(".") else text
+
+
 def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str:
     """Render a plain ASCII SVG waterfall from audited to naive reported Sharpe."""
-    title = html.escape(f"Shapley Waterfall: {winner_label} (reported Sharpe)", quote=True)
+    title = html.escape("What each planted bug added to the reported Sharpe ratio", quote=True)
     if primary.attribution is None:
         msg = html.escape(
             f"Attribution not computable: {len(primary.none_cells)} non-finite cell(s).",
@@ -541,10 +552,11 @@ def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str
         y_min -= 0.5
         y_max += 0.5
         span = 1.0
-    lo = y_min - 0.18 * span
-    hi = y_max + 0.18 * span
+    tick = _nice_step(span / 6.0)
+    lo = math.floor((y_min - 0.02 * span) / tick) * tick if y_min < 0.0 else 0.0
+    hi = math.ceil((y_max + 0.08 * span) / tick) * tick
 
-    width, height = 760, 400
+    width, height = 760, 412
     left, right, top, bottom = 72.0, 736.0, 56.0, 336.0
     plot_h = bottom - top
     plot_w = right - left
@@ -567,8 +579,8 @@ def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str
         f'font-weight="bold" fill="#222222">{title}</text>',
     ]
 
-    for tick_i in range(5):
-        val = lo + (hi - lo) * tick_i / 4.0
+    for tick_i in range(round((hi - lo) / tick) + 1):
+        val = lo + tick_i * tick
         yp = y_px(val)
         lines.append(
             f'  <line x1="{left:.1f}" y1="{yp:.1f}" x2="{right:.1f}" y2="{yp:.1f}" '
@@ -576,7 +588,7 @@ def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str
         )
         lines.append(
             f'  <text x="{left - 8.0:.1f}" y="{yp + 4.0:.1f}" text-anchor="end" '
-            f'font-family="sans-serif" font-size="11" fill="#555555">{val:.2f}</text>'
+            f'font-family="sans-serif" font-size="11" fill="#555555">{_tick_label(val)}</text>'
         )
 
     y_zero = y_px(0.0)
@@ -627,9 +639,95 @@ def render_waterfall_svg(primary: ResponseAttribution, winner_label: str) -> str
 
     lines.append(
         f'  <text x="{left:.1f}" y="{height - 12}" font-family="sans-serif" '
-        'font-size="10" fill="#666666">Bars allocate v(naive) - v(audited) across the declared '
-        "6-factor set (Shapley values).</text>"
+        'font-size="10" fill="#666666">'
+        + html.escape(
+            f"Variant {winner_label}. The gap is split by Shapley values over every on/off "
+            f"combination of the {len(attr.factors)} bugs.",
+            quote=True,
+        )
+        + "</text>"
     )
+    lines.append("</svg>")
+    return "\n".join(lines) + "\n"
+
+
+HEADLINE_LABELS: dict[str, str] = {
+    "T3": "Average taken over future prices",
+    "T5": "Old prices adjusted for later splits",
+    "T6": "Interest rate read before it was published",
+    "X1": "Stops filled at prices the market skipped",
+    "COSTS": "Trading fees left out",
+    "M1": "Year counted as 365 trading days, not 252",
+}
+"""What each planted bug did, in words a reader needs no background for."""
+
+
+def render_headline_svg(primary: ResponseAttribution) -> str:
+    """The README's opening chart: from the reported Sharpe ratio down to the audited one."""
+    attr = primary.attribution
+    if attr is None:
+        return render_waterfall_svg(primary, "")
+
+    moved = sorted((n for n in attr.factors if attr.phi[n] != 0.0), key=lambda n: -attr.phi[n])
+    # Each row is (label, bar start, bar end, printed value, colour).
+    rows = [("What the backtest reported", 0.0, attr.v_all, f"{attr.v_all:.2f}", "#34495e")]
+    running = attr.v_all
+    for name in moved:
+        after = running - attr.phi[name]
+        rows.append((HEADLINE_LABELS[name], running, after, f"{after - running:+.2f}", "#c0392b"))
+        running = after
+    rows.append(("What is left after the audit", 0.0, attr.v_none, f"{attr.v_none:.2f}", "#257de0"))
+
+    ends = [v for _, start, end, _, _ in rows for v in (start, end)]
+    lo, hi = min(0.0, *ends), max(0.0, *ends)
+    left, right, top, pitch, bar_h = 330.0, 690.0, 84.0, 38.0, 22.0
+    scale = (right - left) / ((hi - lo) or 1.0)
+    width, height = 760, round(top + pitch * len(rows) + 34.0)
+    nil = len(attr.factors) - len(moved)
+    note = f"This copy of the backtest has {len(attr.factors)} planted bugs."
+    if nil:
+        note += f" The other {nil} did not change this result."
+
+    def text(x: float, y: float, size: int, fill: str, body: str, extra: str = "") -> str:
+        return (
+            f'  <text x="{x:.1f}" y="{y:.1f}" font-family="sans-serif" font-size="{size}" '
+            f'fill="{fill}"{extra}>{html.escape(body, quote=True)}</text>'
+        )
+
+    bold = ' font-weight="bold"'
+    lines = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
+        f'width="{width}" height="{height}">',
+        f'  <rect width="{width}" height="{height}" fill="#ffffff"/>',
+        text(
+            24.0,
+            34.0,
+            18,
+            "#191919",
+            "One strategy, before and after its backtest is audited",
+            bold,
+        ),
+        text(24.0, 57.0, 13, "#666666", "Sharpe ratio: return per unit of risk. Higher is better."),
+    ]
+    for i, (label, start, end, value, colour) in enumerate(rows):
+        y = top + pitch * i
+        x0, x1 = (left + (min(start, end) - lo) * scale, left + (max(start, end) - lo) * scale)
+        weight = bold if i in (0, len(rows) - 1) else ""
+        lines.append(
+            text(left - 14.0, y + 16.0, 13, "#191919", label, f' text-anchor="end"{weight}')
+        )
+        lines.append(
+            f'  <rect x="{x0:.1f}" y="{y:.1f}" width="{max(x1 - x0, 2.0):.1f}" '
+            f'height="{bar_h:.1f}" rx="2" fill="{colour}"/>'
+        )
+        lines.append(text(x1 + 8.0, y + 16.0, 14, "#191919", value, weight))
+        if i < len(rows) - 1:
+            x = left + (end - lo) * scale
+            lines.append(
+                f'  <line x1="{x:.1f}" y1="{y + bar_h:.1f}" x2="{x:.1f}" y2="{y + pitch:.1f}" '
+                'stroke="#999999" stroke-width="1"/>'
+            )
+    lines.append(text(24.0, height - 14.0, 12, "#666666", note))
     lines.append("</svg>")
     return "\n".join(lines) + "\n"
 
@@ -1205,4 +1303,5 @@ def run(
     (out_dir / "waterfall.svg").write_text(
         render_waterfall_svg(primary_attr, winner_label), encoding="utf-8"
     )
+    (out_dir / "headline.svg").write_text(render_headline_svg(primary_attr), encoding="utf-8")
     return payload

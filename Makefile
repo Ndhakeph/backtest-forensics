@@ -1,4 +1,4 @@
-.PHONY: test lint types mutants stress real-engine reproduce check
+.PHONY: test lint types mutants stress real-engine recalculation reproduce check
 
 lint:
 	uv run ruff check src tests scripts
@@ -18,6 +18,9 @@ stress:
 
 real-engine:
 	uv run --with backtesting==0.6.6 python scripts/real_engine.py --out reports/real-engine/backtesting-0.6.6.md
+
+recalculation:
+	uv run python scripts/recalculation.py
 
 check: lint types test
 	uv run python scripts/check_provenance.py --tracked

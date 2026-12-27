@@ -10,7 +10,7 @@ This guide explains every method in `btforensics` in plain language: the questio
 
 **How it works.** Every datum in `Market` carries a print time, `Instant = (bar_index, minute_of_day)` in IST: daily `open` prints at `09:15` (minute 555); daily `high`, `low`, `close`, and `volume` print at `15:30` (minute 930); auxiliary series carry an explicit `known_at` instant per bar; corporate actions print at `15:30` on `announce_index`.
 
-Every output (`Decision`, `Fill`, `LedgerRow`) is also time-stamped. Causality reduces to one rule (`PLAN.md` section 12):
+Every output (`Decision`, `Fill`, `LedgerRow`) is also time-stamped. Causality reduces to one rule ([plan.md](plan.md), section 12):
 
 1. Nothing printing at or after a decision's execution time may change that decision.
 2. Nothing outside a fill rule's declared inputs may change that fill.
@@ -119,6 +119,7 @@ For each probe with `live > 0`, `clopper_pearson` computes the exact two-sided 9
 - `reports/blind-test/`: 22 backtests written and hashed by a separate session before any was scored. Spent.
 - `reports/blind-test-2/`: 46 more, on an engine of their own, written and scored the same way. Spent. The first scores of these two sets are the only blind detection figures in the project.
 - `reports/real-engine/`: honest runs of Backtesting.py, an engine nobody here wrote.
+- `reports/recalculation/`: the statistics and charges (not the checks), worked out by another AI from a written specification. All 757 values it gave match; 346 charges were left blank.
 - `scripts/stress.py` (output in `reports/stress.md`): honest backtests across strategies, fixtures, fill timings and cost models, including a second engine that shares no code with the reference one, plus broken ones the catalogue does not hold. The author of the checks wrote it, so it guards against false alarms and regressions; it is not blind.
 
 **Census, not a sample.** The catalogue is a hand-built roster, not a random sample of bugs, so its total carries no confidence interval.
@@ -194,7 +195,7 @@ For each probe with `live > 0`, `clopper_pearson` computes the exact two-sided 9
 
 **How it works.** `RATE_SCHEDULE` holds dated `RateRow` entries from 2010-01-01 onward with no gaps or overlaps. Every row carries a `source_id` citing its primary Finance Act, SEBI notification, or NSE/NCL circular.
 
-| Component | Dated schedule (2010 to 2026) | Statutory rounding |
+| Component | Dated schedule (2010 to 2026) | Rounding |
 |---|---|---|
 | STT (`stt_delivery`) | 0.125% both sides to 30 Jun 2012; 0.1% from 1 Jul 2012 | Nearest rupee, half-up |
 | Exchange (`nse_txn`) | Top slab before 1 Oct 2024 (Rs 325, 345, 325, 322/crore); Rs 297 from Oct 2024; Rs 306.99/crore from Mar 2026 | Paisa (`Rs 0.01`), half-up |
@@ -203,7 +204,13 @@ For each probe with `live > 0`, `clopper_pearson` computes the exact two-sided 9
 | Stamp duty (`stamp_duty_delivery`) | 0.01% both sides to 30 Jun 2020 (Maharashtra proxy); 0.015% buy only from 1 Jul 2020 | Ceiling to whole rupee before Jul 2020; nearest rupee, half-up from Jul 2020 |
 | Indirect tax (`indirect_tax`) | Service tax 10.3% to 15.0% before Jul 2017 (brokerage+exchange); GST 18% from Jul 2017 (+IPFT), +SEBI from 18 Jul 2022 | Paisa (`Rs 0.01`), half-up on rounded base sum |
 
-`IndiaDelivery.fees` converts notional to `Decimal` at four decimal places, so that float noise cannot push a charge over a rounding step, rounds each statutory line separately by its row's mode, and taxes the sum of rounded base lines. Pre-July-2020 stamp duty rounds **up** (`ROUND_CEILING`, matching the Maharashtra Stamp Act: "One rupee for every rupees 10,000 or part thereof"), while post-July-2020 stamp duty and STT round half-up to the nearest rupee. `BrokerageOnly` and `FlatBps` share `CostModel` for baselines and sensitivity.
+`IndiaDelivery.fees` converts notional to `Decimal` at four decimal places, so that float noise cannot push a charge over a rounding step, rounds each statutory line separately by its row's mode, and taxes the sum of rounded base lines. The rupee rounding of STT and stamp duty comes from the law. The paisa rounding of every other line is this project's convention: no circular found states a rule. Pre-July-2020 stamp duty rounds **up** (`ROUND_CEILING`, matching the Maharashtra Stamp Act: "One rupee for every rupees 10,000 or part thereof"), while post-July-2020 stamp duty and STT round half-up to the nearest rupee. `BrokerageOnly` and `FlatBps` share `CostModel` for baselines and sensitivity.
+
+**Known gaps in the schedule.**
+
+- **Smaller stocks, 1 Aug 2020 to 31 Mar 2023.** NSE then charged Rs 275 per crore a side on EQ-series stocks outside the NIFTY 50 and NIFTY Next 50 (debt ETFs and stocks under GSM surveillance excepted), under NSE/FA/46225, 47844, 49796, 50832, 51855 and 53913. The schedule keeps the standard Rs 325 and then Rs 345, so it overcharges those stocks by up to 70 paise per lakh, plus GST. This stays inside the tolerance of `L2-fees`, so it cannot cause a false alarm.
+- **Service tax before July 2017** is charged here on brokerage and the exchange charge, not on the SEBI fee. That is a convention: a CBEC letter (F.No. 187/107/2010-CX.4) taxes both, and several tribunal orders tax neither. Against the letter the difference is at most 3 paise per lakh.
+- **IPFT before 2023.** NSE/FA/56129 calls the rate of Rs 0.01 per crore "existing" in March 2023. No source was found for its start date. It rounds to zero on ordinary orders.
 
 **Cannot tell you.** STT legally uses daily VWAP rather than fill price; pre-July-2020 stamp duty varied by state; pre-October-2024 exchange charges were slabbed; sell-day DP charges are omitted; market impact beyond fixed slippage is not modelled.
 

@@ -11,6 +11,7 @@ import importlib
 import json
 import math
 import platform
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -236,6 +237,10 @@ def load_target(target: str) -> Backtest:
     module_name, sep, attr_path = target.partition(":")
     if not sep or not module_name or not attr_path or ":" in attr_path:
         raise CertifyInputError(f"invalid target {target!r}: expected 'package.module:function'")
+    # An installed command does not look in the folder it is run from, as ``python -m`` does.
+    here = str(Path.cwd())
+    if here not in sys.path:
+        sys.path.insert(0, here)
     try:
         obj: object = importlib.import_module(module_name)
     except Exception as exc:
